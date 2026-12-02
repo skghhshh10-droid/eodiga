@@ -855,3 +855,11 @@ html[data-theme="dark"] .acct-line b.on { color: #6FD39B; }
 .acct-legal a { color: var(--text-muted); font-size: 13px; }
 .acct-link.danger { color: #C0392B; font-size: 13px; }
 .btn-danger { background: #C0392B; color: #fff; border: none; }
+
+/* v72: 생체인증 로그인 */
+.pk-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px !important; }
+.pk-list { margin: 12px 0; }
+.pk-item { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border-color); }
+.pk-item > div { flex: 1; display: flex; flex-direction: column; }
+.pk-item small { color: var(--text-muted); font-size: 12.5px; }
+.opt-tag { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--bg-color); color: var(--text-muted); margin-left: 4px; }

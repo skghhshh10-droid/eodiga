@@ -315,6 +315,36 @@
     if (!needMfa()) await syncNow();
   }
 
+  // --- 생체인증(패스키, WebAuthn): Face ID·지문·Windows Hello ---
+  const b64uToBuf = s => {
+    s = String(s).replace(/-/g, "+").replace(/_/g, "/");
+    s += "===".slice((s.length + 3) % 4);
+    return Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+  };
+  const bufToB64u = buf => {
+    const b = new Uint8Array(buf); let str = "";
+    for (let i = 0; i < b.length; i++) str += String.fromCharCode(b[i]);
+    return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  };
+  const toBuf = v => typeof v === "string" ? b64uToBuf(v) : v;
+  const unwrap = o => (o && o.publicKey) ? o.publicKey : o;
+  const passkeySupported = () => !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
+  function passkeyErr(e) {
+    const code = (e && e.data && (e.data.error_code || e.data.code)) || "";
+    if (e && e.name === "NotAllowedError") return "생체인증을 취소했거나, 이 기기에 등록된 생체인증이 없어요. 처음이라면 비밀번호로 로그인한 뒤 등록해 주세요.";
+    if (e && e.name === "InvalidStateError") return "이 기기는 이미 등록돼 있어요.";
+    if (e && e.name === "SecurityError") return "이 주소에서는 생체인증을 쓸 수 없어요.";
+    if (code === "passkey_disabled") return "생체인증 로그인이 아직 준비되지 않았어요. 비밀번호로 로그인해 주세요.";
+    if (code === "webauthn_credential_not_found") return "이 기기에 등록된 생체인증이 없어요. 비밀번호로 로그인한 뒤 설정에서 등록해 주세요.";
+    if (code === "webauthn_credential_exists") return "이 기기는 이미 등록돼 있어요.";
+    if (code === "too_many_passkeys") return "등록할 수 있는 기기 수를 넘었어요. 안 쓰는 기기를 지운 뒤 다시 해 주세요.";
+    if (code === "webauthn_challenge_expired" || code === "webauthn_challenge_not_found") return "시간이 지났어요. 다시 시도해 주세요.";
+    if (code === "email_not_confirmed") return "메일 확인이 아직이에요. 받은 메일의 링크를 먼저 눌러 주세요.";
+    if (/captcha/i.test(code)) return "'사람입니다' 확인을 다시 해 주세요.";
+    if (e && e.status === 429) return "시도가 너무 많아요. 잠시 뒤 다시 해 주세요.";
+    return "생체인증을 처리하지 못했어요. 다시 시도해 주세요.";
+  }
+
   const api = {
     url: SB_URL,
     termsVersion: TERMS_VERSION,
@@ -422,6 +452,85 @@
       } catch (e) { throw new Error(authMsg(e)); }
       emit();
       await syncNow();
+    },
+
+    // --- 생체인증 로그인(패스키) ---
+    passkeySupported,
+    async passkeyPlatformAvailable() {
+      try { return passkeySupported() && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch (e) { return false; }
+    },
+    async passkeyLogin() {
+      if (!passkeySupported()) throw new Error("이 브라우저는 생체인증 로그인을 지원하지 않아요.");
+      let opt, cred;
+      try { opt = await req("/auth/v1/passkeys/authentication/options", { method: "POST", auth: false, body: withCaptcha({}) }); }
+      catch (e) { captcha.reset(); throw new Error(passkeyErr(e)); }
+      captcha.reset();
+      const o = unwrap(opt.options) || {};
+      const publicKey = Object.assign({}, o, {
+        challenge: toBuf(o.challenge),
+        allowCredentials: (o.allowCredentials || []).map(c => Object.assign({}, c, { id: toBuf(c.id) }))
+      });
+      try { cred = await navigator.credentials.get({ publicKey }); }
+      catch (e) { throw new Error(passkeyErr(e)); }
+      if (!cred) throw new Error("생체인증을 취소했어요.");
+      const r = cred.response;
+      const credential = {
+        id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type,
+        response: {
+          clientDataJSON: bufToB64u(r.clientDataJSON),
+          authenticatorData: bufToB64u(r.authenticatorData),
+          signature: bufToB64u(r.signature),
+          userHandle: r.userHandle ? bufToB64u(r.userHandle) : undefined
+        },
+        clientExtensionResults: (cred.getClientExtensionResults && cred.getClientExtensionResults()) || {},
+        authenticatorAttachment: cred.authenticatorAttachment || undefined
+      };
+      try {
+        const s = await req("/auth/v1/passkeys/authentication/verify", { method: "POST", auth: false, body: { challenge_id: opt.challenge_id, credential } });
+        saveSession(s);
+      } catch (e) { throw new Error(passkeyErr(e)); }
+      try { localStorage.setItem("routy_pk_here", "1"); } catch (e) {}
+      await afterLogin();
+      return api.info();
+    },
+    async passkeyRegister() {
+      if (!passkeySupported()) throw new Error("이 브라우저는 생체인증 등록을 지원하지 않아요.");
+      let opt, cred;
+      try { opt = await req("/auth/v1/passkeys/registration/options", { method: "POST", body: {} }); }
+      catch (e) { throw new Error(passkeyErr(e)); }
+      const o = unwrap(opt.options) || {};
+      const publicKey = Object.assign({}, o, {
+        challenge: toBuf(o.challenge),
+        user: Object.assign({}, o.user, { id: toBuf(o.user.id) }),
+        excludeCredentials: (o.excludeCredentials || []).map(c => Object.assign({}, c, { id: toBuf(c.id) }))
+      });
+      try { cred = await navigator.credentials.create({ publicKey }); }
+      catch (e) { throw new Error(passkeyErr(e)); }
+      if (!cred) throw new Error("생체인증 등록을 취소했어요.");
+      const r = cred.response;
+      const credential = {
+        id: cred.id, rawId: bufToB64u(cred.rawId), type: cred.type,
+        response: {
+          clientDataJSON: bufToB64u(r.clientDataJSON),
+          attestationObject: bufToB64u(r.attestationObject),
+          transports: (r.getTransports && r.getTransports()) || undefined
+        },
+        clientExtensionResults: (cred.getClientExtensionResults && cred.getClientExtensionResults()) || {},
+        authenticatorAttachment: cred.authenticatorAttachment || undefined
+      };
+      let meta;
+      try { meta = await req("/auth/v1/passkeys/registration/verify", { method: "POST", body: { challenge_id: opt.challenge_id, credential } }); }
+      catch (e) { throw new Error(passkeyErr(e)); }
+      try { localStorage.setItem("routy_pk_here", "1"); } catch (e) {}
+      return meta;
+    },
+    async passkeyList() {
+      try { const r = await req("/auth/v1/passkeys"); return Array.isArray(r) ? r : (r && r.passkeys) || []; }
+      catch (e) { return null; }
+    },
+    async passkeyDelete(id) {
+      try { await req(`/auth/v1/passkeys/${encodeURIComponent(id)}`, { method: "DELETE" }); }
+      catch (e) { throw new Error(passkeyErr(e)); }
     },
 
     // --- 2단계 인증 (OTP 앱, TOTP) ---
@@ -534,6 +643,8 @@
   let fromSignup = false;
   let enroll = null;       // { id, qr, secret }
   let resendAt = 0;
+  let pkList = null;       // 등록된 생체인증 목록(설정 패널)
+  const pkHere = () => { try { return localStorage.getItem("routy_pk_here") === "1"; } catch (e) { return false; } };
 
   function ago(ms) {
     if (!ms) return "아직 안 맞췄어요";
@@ -553,6 +664,7 @@
     <button type="button" class="pw-eye" data-eye="${id}" aria-label="비밀번호 보기">보기</button></div></div>`;
   const pwRules = () => `<div class="pw-meter" id="pw-meter" aria-live="polite"><i></i><i></i><i></i><i></i><span></span></div>
     <ul class="pw-rules" id="pw-rules"><li data-r="len">8자 이상</li><li data-r="letter">영문 포함</li><li data-r="digit">숫자 포함</li><li data-r="space">띄어쓰기 없음</li></ul>`;
+  const FINGER = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 11v3a8 8 0 0 1-1.2 4.2"/><path d="M8.5 9.5a3.5 3.5 0 0 1 7 0V12a12 12 0 0 1-.7 4"/><path d="M5.6 7.5A7.5 7.5 0 0 1 19.5 9.5V12c0 1.6-.2 3.1-.6 4.5"/><path d="M5 11.5v.5a11 11 0 0 1-.9 4.3"/><path d="M12 3.5a8 8 0 0 0-3.4.8"/></svg>`;
   const captchaBox = () => S.captchaOn ? `<div class="cf-box" id="cf-box"></div>` : "";
 
   // ---------- 로그인 전(첫 화면) ----------
@@ -639,6 +751,7 @@
       ${pwField("acct-pass", "비밀번호", "current-password")}
       ${captchaBox()}
       <button type="button" class="btn btn-primary acct-main" id="li-go">로그인</button>
+      ${S.passkeySupported() ? `<button type="button" class="btn btn-secondary acct-main pk-btn" id="pk-login"><span aria-hidden="true">${FINGER}</span>생체인증으로 로그인</button>` : ""}
       <div class="acct-links">
         <button type="button" class="acct-link" data-mode="forgot">비밀번호를 잊었어요</button>
         <button type="button" class="acct-link" data-mode="link">메일 링크로 로그인</button>
@@ -657,6 +770,14 @@
       ${pwField("acct-pass2", "새 비밀번호 확인", "new-password")}
       <div class="pw-match" id="pw-match" aria-live="polite"></div>
       <div class="acct-row"><button type="button" class="btn btn-primary" id="pw-save">바꾸기</button><button type="button" class="btn btn-secondary" data-panel="">취소</button></div>
+      ${alerts(st)}`;
+    if (panel === "pk") return `
+      <h3>생체인증 로그인</h3>
+      <p class="settings-desc">이 기기의 Face ID·지문·Windows Hello로 비밀번호 없이 로그인해요. 기기마다 한 번씩 등록하면 돼요. 생체 정보는 기기 밖으로 나가지 않아요.</p>
+      <button type="button" class="btn btn-primary acct-main pk-btn" id="pk-add"><span aria-hidden="true">${FINGER}</span>${pkHere() ? "이 기기 다시 등록하기" : "이 기기 등록하기"}</button>
+      <div class="pk-list">${pkList === null ? `<p class="settings-hint">등록된 기기를 불러오는 중…</p>` : !pkList.length ? `<p class="settings-hint">아직 등록된 기기가 없어요.</p>` :
+        pkList.map(k => `<div class="pk-item"><div><b>${esc(k.friendly_name || "생체인증")}</b><small>등록 ${esc(String(k.created_at || "").slice(0, 10))}${k.last_used_at ? ` · 마지막 사용 ${esc(String(k.last_used_at).slice(0, 10))}` : ""}</small></div><button type="button" class="acct-link danger" data-pk-del="${esc(k.id)}">지우기</button></div>`).join("")}</div>
+      <div class="acct-row"><button type="button" class="btn btn-secondary" data-panel="">닫기</button></div>
       ${alerts(st)}`;
     if (panel === "mfa") return `
       <h3>2단계 인증 켜기</h3>
@@ -691,11 +812,13 @@
       </div>
       <div class="acct-sec">
         <div class="acct-line"><span>내 여행 동기화</span><b class="${st.error ? "err" : ""}">${st.busy ? "맞추는 중…" : esc(st.error || ago(st.last))}</b></div>
-        <div class="acct-line"><span>2단계 인증</span><b class="${st.mfaOn ? "on" : ""}">${st.mfaOn ? "켜짐" : "꺼짐"}</b></div>
+        ${S.passkeySupported() ? `<div class="acct-line"><span>생체인증 로그인</span><b class="${pkHere() ? "on" : ""}">${pkHere() ? "이 기기 등록됨" : "등록 안 됨"}</b></div>` : ""}
+        <div class="acct-line"><span>2단계 인증 <small class="opt-tag">선택</small></span><b class="${st.mfaOn ? "on" : ""}">${st.mfaOn ? "켜짐" : "꺼짐"}</b></div>
       </div>
       <div class="acct-row">
         <button type="button" class="btn btn-sm btn-secondary" id="acct-sync" ${st.busy ? "disabled" : ""}>지금 맞추기</button>
         <button type="button" class="btn btn-sm btn-secondary" data-panel="pw">비밀번호 바꾸기</button>
+        ${S.passkeySupported() ? `<button type="button" class="btn btn-sm btn-secondary" id="pk-manage">생체인증 관리</button>` : ""}
         <button type="button" class="btn btn-sm ${st.mfaOn ? "btn-secondary" : "btn-primary"}" id="mfa-toggle">${st.mfaOn ? "2단계 인증 끄기" : "2단계 인증 켜기"}</button>
         <button type="button" class="btn btn-sm btn-secondary" id="acct-out">로그아웃</button>
       </div>
@@ -796,11 +919,37 @@
     // 로그인
     on("li-go", async e => {
       keepEmail(); busy(e.currentTarget, "로그인 중…"); msg = "";
-      try { const r = await S.signIn(draftEmail, $("acct-pass").value); if (r.ready) toast("로그인했어요. 내 여행을 이 계정에 맞췄어요."); }
+      try { const r = await S.signIn(draftEmail, $("acct-pass").value); if (r.ready) { toast("로그인했어요. 내 여행을 이 계정에 맞췄어요."); offerPasskey(); } }
       catch (err) { setMsg(err); }
       render(); const c = $("mfa-code") || $("nick"); if (c) c.focus();
     });
     enter("acct-pass", "li-go");
+    on("pk-login", async e => {
+      busy(e.currentTarget, "생체인증 기다리는 중…"); msg = ""; okMsg = "";
+      try { const r = await S.passkeyLogin(); if (r.ready) toast("로그인했어요. 내 여행을 이 계정에 맞췄어요."); }
+      catch (err) { setMsg(err); }
+      render(); const c = $("mfa-code") || $("nick"); if (c) c.focus();
+    });
+    on("pk-manage", async () => {
+      panel = "pk"; pkList = null; msg = ""; render();
+      pkList = await S.passkeyList();
+      if (pkList === null) { pkList = []; setMsg("목록을 불러오지 못했어요. 생체인증 로그인이 아직 준비되지 않았을 수 있어요."); }
+      render();
+    });
+    on("pk-add", async e => {
+      busy(e.currentTarget, "생체인증 기다리는 중…"); msg = ""; okMsg = "";
+      try { await S.passkeyRegister(); okMsg = "이 기기를 등록했어요. 다음부터 생체인증으로 로그인할 수 있어요."; pkList = await S.passkeyList() || pkList; }
+      catch (err) { setMsg(err); }
+      render();
+    });
+    root.querySelectorAll("[data-pk-del]").forEach(b => b.addEventListener("click", async () => {
+      const ok = typeof uiConfirm === "function" ? await uiConfirm("이 생체인증을 지울까요? 그 기기에서는 다시 등록해야 생체인증으로 로그인할 수 있어요.", { okText: "지우기", danger: true }) : true;
+      if (!ok) return;
+      msg = ""; okMsg = "";
+      try { await S.passkeyDelete(b.dataset.pkDel); pkList = await S.passkeyList() || []; if (!pkList.length) { try { localStorage.removeItem("routy_pk_here"); } catch (e) {} } okMsg = "지웠어요."; }
+      catch (err) { setMsg(err); }
+      render();
+    }));
 
     // 가입 1: 약관
     const all = $("cs-all");
@@ -832,7 +981,7 @@
     // 닉네임
     on("nick-go", async e => {
       busy(e.currentTarget, "저장하는 중…"); msg = "";
-      try { await S.setNickname($("nick").value); toast(fromSignup ? "가입을 마쳤어요. 반가워요!" : "닉네임을 정했어요."); fromSignup = false; mode = "login"; }
+      try { await S.setNickname($("nick").value); toast(fromSignup ? "가입을 마쳤어요. 반가워요!" : "닉네임을 정했어요."); fromSignup = false; mode = "login"; offerPasskey(); }
       catch (err) { setMsg(err); }
       render();
     });
@@ -912,6 +1061,21 @@
       render();
     });
   }
+
+  // 비밀번호로 들어온 기기에서 생체인증을 아직 안 썼으면, 한 번만 등록을 권함
+  let offered = false;
+  async function offerPasskey() {
+    if (offered || pkHere()) return;
+    try { if (localStorage.getItem("routy_pk_offer_off") === "1") return; } catch (e) {}
+    if (!(await S.passkeyPlatformAvailable())) return;
+    offered = true;
+    await new Promise(r => setTimeout(r, 900));
+    const ok = typeof uiConfirm === "function" ? await uiConfirm("다음부터 Face ID·지문 같은 생체인증으로 바로 로그인할까요? 이 기기에 한 번만 등록하면 돼요.", { okText: "등록하기", cancelText: "나중에" }) : false;
+    if (!ok) { try { localStorage.setItem("routy_pk_offer_off", "1"); } catch (e) {} return; }
+    try { await S.passkeyRegister(); toast("생체인증을 등록했어요. 다음부터 '생체인증으로 로그인'을 눌러 주세요.", 3500); render(); }
+    catch (err) { toast(err.message, 3500); }
+  }
+  // 닉네임까지 마친 직후(가입 완료)에도 권함
 
   // '메일 다시 보내기' 남은 시간 표시
   let tickTimer = null;
