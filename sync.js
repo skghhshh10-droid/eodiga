@@ -15,6 +15,7 @@
   const K_PUSHED = "routy_sync_pushed"; // 서버와 마지막으로 맞춘 일정별 내용 지문 {id: hash}
   const K_LAST = "routy_sync_last";     // 마지막 동기화 시각(ms)
   const K_PENDING_EMAIL = "routy_sb_email";
+  const K_SHARED = "routy_sync_shared"; // 같이 짜는 일정: id -> { h: 내용 지문, v: 서버 버전, role }
 
   const ls = {
     get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -132,6 +133,15 @@
     ls.del(K_SESSION);
     ls.del(K_PUSHED);
     ls.del(K_LAST);
+    ls.del(K_SHARED);
+    // 같이 짜는 일정은 계정 것이라 로그아웃하면 이 기기에서 뺌
+    try {
+      if (typeof state !== "undefined" && Array.isArray(state.savedTrips) && state.savedTrips.some(t => t && t.shared)) {
+        state.savedTrips = state.savedTrips.filter(t => !(t && t.shared));
+        suppress = true;
+        try { if (typeof saveToLocalStorage === "function") saveToLocalStorage(); } finally { suppress = false; }
+      }
+    } catch (e) {}
     status.last = 0;
     emit();
   }
@@ -256,7 +266,7 @@
     const trips = localTrips();
     const ids = new Set(trips.map(t => t.id));
     const now = new Date().toISOString();
-    const up = trips.filter(t => t && t.id && pushed[t.id] !== tripHash(t))
+    const up = trips.filter(t => t && t.id && !t.shared && pushed[t.id] !== tripHash(t))
       .map(t => ({ id: String(t.id), data: t, deleted: false, updated_at: now }));
     const gone = Object.keys(pushed).filter(id => !ids.has(id))
       .map(id => ({ id, data: { id }, deleted: true, updated_at: now }));
@@ -274,6 +284,150 @@
     return rows.length;
   }
 
+  // ================= 같이 짜는 일정 =================
+  const sharedListeners = new Set();
+  const sharedEmit = (type, data) => sharedListeners.forEach(fn => { try { fn(type, data); } catch (e) {} });
+  const stripShared = t => { const c = Object.assign({}, t); delete c.shared; return c; };
+  const sharedHash = t => tripHash(stripShared(t));
+  function setActiveIfSame(t) {
+    try {
+      if (state.activeTrip && state.activeTrip.id === t.id && typeof cloneTrip === "function") {
+        state.activeTrip = cloneTrip(t);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  function saveLocalQuiet() {
+    suppress = true;
+    try { if (typeof saveToLocalStorage === "function") saveToLocalStorage(); } finally { suppress = false; }
+  }
+  function rerender(activeTouched) {
+    try {
+      if (state.activeTab === "trips" && typeof renderSavedTrips === "function") renderSavedTrips();
+      if (activeTouched && state.activeTab === "itinerary" && typeof renderItineraryAll === "function") renderItineraryAll();
+    } catch (e) {}
+  }
+
+  // 서버 → 기기: 내가 멤버인 공유 일정을 받아 옴(onlyId면 그 일정만)
+  async function pullShared(onlyId, force) {
+    if (!session || !session.user || needMfa()) return 0;
+    const uid = session.user.id;
+    let q = `/rest/v1/trip_members?select=role,trip_id,shared_trips(id,data,version,owner_id,updated_at,updated_by)&user_id=eq.${uid}`;
+    if (onlyId) q += `&trip_id=eq.${encodeURIComponent(onlyId)}`;
+    const rows = await req(q);
+    const sp = ls.get(K_SHARED, {});
+    const trips = localTrips();
+    const seen = new Set();
+    let changed = 0, activeTouched = false;
+    const removed = [], conflicts = [];
+    (rows || []).forEach(r => {
+      const st = r.shared_trips;
+      if (!st || !st.data) return;
+      seen.add(st.id);
+      const i = trips.findIndex(t => t.id === st.id);
+      const local = i > -1 ? trips[i] : null;
+      // 이 기기에서 지웠거나 나간 일정(아직 서버에 안 알림)은 되살리지 않음 → pushShared가 처리
+      if (!local && sp[st.id] && !force) return;
+      const meta = { id: st.id, role: r.role, ownerId: st.owner_id, version: st.version, updatedBy: st.updated_by, updatedAt: st.updated_at };
+      if (local && local.shared && local.shared.version >= st.version && !force) {
+        if (local.shared.role !== r.role) {
+          local.shared = Object.assign({}, local.shared, { role: r.role });
+          if (sp[st.id]) sp[st.id].role = r.role;
+          activeTouched = setActiveIfSame(local) || activeTouched; changed++;
+        }
+        return;
+      }
+      const dirty = local && sp[st.id] && sp[st.id].h !== sharedHash(local);
+      if (dirty && r.role !== "viewer" && !force) conflicts.push(st.data.title || "일정");
+      const t = Object.assign({}, st.data, { id: st.id, shared: Object.assign({}, local && local.shared, meta) });
+      if (typeof ensureTripShape === "function") ensureTripShape(t);
+      if (typeof ensurePlacePrices === "function") ensurePlacePrices(t);
+      if (i > -1) trips[i] = t; else trips.push(t);
+      sp[st.id] = { h: sharedHash(t), v: st.version, role: r.role };
+      activeTouched = setActiveIfSame(t) || activeTouched;
+      changed++;
+    });
+    if (!onlyId) {
+      // 멤버에서 빠졌거나 만든 사람이 지운 일정은 이 기기에서도 뺌
+      for (let i = trips.length - 1; i >= 0; i--) {
+        const t = trips[i];
+        if (t && t.shared && !seen.has(t.id) && sp[t.id]) { removed.push(t.title || "일정"); trips.splice(i, 1); delete sp[t.id]; changed++; }
+      }
+    }
+    ls.set(K_SHARED, sp);
+    if (changed) { saveLocalQuiet(); rerender(activeTouched); }
+    if (activeTouched) sharedEmit("updated", { id: state.activeTrip && state.activeTrip.id });
+    if (conflicts.length) sharedEmit("conflict", { titles: conflicts });
+    if (removed.length) sharedEmit("removed", { titles: removed });
+    return changed;
+  }
+
+  // 기기 → 서버: 바뀐 공유 일정을 버전 확인하며 올림. 이 기기에서 지운 건 (만든 사람) 삭제 / (멤버) 나가기
+  async function pushShared() {
+    if (!session || !session.user || needMfa()) return;
+    const sp = ls.get(K_SHARED, {});
+    const trips = localTrips();
+    const ids = new Set(trips.filter(t => t && t.shared).map(t => t.id));
+    for (const t of trips) {
+      if (!t || !t.shared) continue;
+      const rec = sp[t.id];
+      if (!rec) continue;
+      const h = sharedHash(t);
+      if (rec.h === h) continue;
+      if (rec.role === "viewer") continue;
+      const rows = await req(`/rest/v1/shared_trips?id=eq.${encodeURIComponent(t.id)}&version=eq.${rec.v}&select=id,version,updated_at,updated_by`, {
+        method: "PATCH", body: { data: stripShared(t) }, headers: { Prefer: "return=representation" }
+      });
+      if (Array.isArray(rows) && rows.length) {
+        sp[t.id] = { h, v: rows[0].version, role: rec.role };
+        t.shared = Object.assign({}, t.shared, { version: rows[0].version, updatedBy: rows[0].updated_by, updatedAt: rows[0].updated_at });
+        try { if (state.activeTrip && state.activeTrip.id === t.id) state.activeTrip.shared = Object.assign({}, t.shared); } catch (e) {}
+        ls.set(K_SHARED, sp);
+        sharedEmit("pushed", { id: t.id, version: rows[0].version });
+      } else {
+        // 그 사이 다른 사람이 먼저 고침 → 최신으로 맞춤
+        ls.set(K_SHARED, sp);
+        await pullShared(t.id, true);
+        sharedEmit("conflict", { titles: [t.title || "일정"] });
+        return;
+      }
+    }
+    for (const id of Object.keys(sp)) {
+      if (ids.has(id)) continue;
+      const rec = sp[id];
+      try {
+        if (rec.role === "owner") await req(`/rest/v1/shared_trips?id=eq.${encodeURIComponent(id)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+        else await req(`/rest/v1/trip_members?trip_id=eq.${encodeURIComponent(id)}&user_id=eq.${session.user.id}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+      } catch (e) { if (!(e.status === 404)) throw e; }
+      delete sp[id];
+      ls.set(K_SHARED, sp);
+      sharedEmit("left", { id });
+    }
+    ls.set(K_SHARED, sp);
+  }
+
+  // 내 일정을 같이 짜는 일정으로 바꿈(서버에 만들고, 기기의 일정 id를 공유 id로)
+  async function startShare(tripId) {
+    const trips = localTrips();
+    const i = trips.findIndex(t => t.id === tripId);
+    if (i < 0) throw new Error("저장된 일정만 같이 짤 수 있어요. 먼저 저장해 주세요.");
+    const src = trips[i];
+    if (src.shared) return src;
+    const rows = await req("/rest/v1/shared_trips?select=id,version,owner_id,updated_at,updated_by", {
+      method: "POST", body: { data: stripShared(Object.assign({}, src, { id: undefined })) }, headers: { Prefer: "return=representation" }
+    });
+    const st = rows[0];
+    const t = Object.assign({}, src, { id: st.id, shared: { id: st.id, role: "owner", ownerId: st.owner_id, version: st.version, updatedBy: st.updated_by, updatedAt: st.updated_at } });
+    trips[i] = t;
+    const sp = ls.get(K_SHARED, {});
+    sp[st.id] = { h: sharedHash(t), v: st.version, role: "owner" };
+    ls.set(K_SHARED, sp);
+    try { if (state.activeTrip && state.activeTrip.id === tripId) state.activeTrip = cloneTrip(t); } catch (e) {}
+    if (typeof saveToLocalStorage === "function") saveToLocalStorage(); // 개인 목록에서 옛 id는 지움 표시로 올라감
+    return t;
+  }
+
   let running = null;
   let again = false;
   async function syncNow() {
@@ -287,6 +441,8 @@
         if (needMfa() || needProfile()) return; // 로그인 절차가 끝나야 맞춤
         await pull();
         await push();
+        await pullShared();
+        await pushShared();
         status.last = Date.now();
         ls.set(K_LAST, status.last);
       } catch (e) {
@@ -347,6 +503,7 @@
 
   const api = {
     url: SB_URL,
+    key: SB_KEY,
     termsVersion: TERMS_VERSION,
     captchaOn: captcha.on,
     info() {
@@ -578,6 +735,12 @@
       clearSession();
     },
     syncNow,
+    // 같이 짜기(collab.js)에서 씀
+    rest: (path, opts) => req(path, opts),
+    token: () => accessToken(),
+    uid: () => (session && session.user && session.user.id) || "",
+    pullShared, startShare,
+    onShared(fn) { sharedListeners.add(fn); return () => sharedListeners.delete(fn); },
     schedule,
     _setSuppress(v) { suppress = v; }
   };

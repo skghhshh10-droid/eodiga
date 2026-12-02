@@ -559,6 +559,7 @@ function switchTab(tabName) {
 
   // Render specific tab contents on transition
   renderSidebarTrips();
+  if (tabName !== "itinerary" && window.RoutyCollab) window.RoutyCollab.onTripClose();
   if (tabName === 'trips') {
     renderSavedTrips();
   } else if (tabName === 'planner') {
@@ -572,6 +573,7 @@ function switchTab(tabName) {
     renderTemplates();
   } else if (tabName === 'profile') {
     renderSettingsTab();
+    if (window.RoutyCollab) window.RoutyCollab.refreshFriends();
   } else if (tabName === 'recos') {
     renderRecosTab();
   }
@@ -736,6 +738,7 @@ function isActiveTripSaved() {
 // 저장된 일정이면 변경 즉시 자동 저장
 function persistActiveTrip() {
   if (!state.activeTrip) return;
+  if (window.RoutyCollab && window.RoutyCollab.guardEdit()) return; // 보기만 권한
   const i = state.savedTrips.findIndex(t => t.id === state.activeTrip.id);
   if (i > -1) {
     state.activeTrip.updatedAt = Date.now();
@@ -2887,7 +2890,8 @@ function setupTripMenu() {
     if (!item) return;
     menu.classList.remove("open");
     const act = item.getAttribute("data-menu");
-    if (act === "share") shareItinerary();
+    if (act === "collab") { if (window.RoutyCollab) window.RoutyCollab.openSheet(); }
+    else if (act === "share") shareItinerary();
     else if (act === "calendar") downloadCalendarIcs();
     else if (act === "checklist") openChecklistModal();
     else if (act === "print") openPdfPreview();
@@ -3096,7 +3100,7 @@ function formatMinutes(m) {
 
 
 
-const APP_VERSION = "v72";
+const APP_VERSION = "v73";
 
 // --- 목적지별 표지 색·그림 (사진 대신 저작권 걱정 없는 색과 이모지) ---
 const DEST_THEMES = [
@@ -5291,6 +5295,7 @@ function renderItineraryAll() {
   updateMapMarkers();
   updateSaveButton();
   if (window.renderCandidateTrigger) window.renderCandidateTrigger();
+  if (window.RoutyCollab) window.RoutyCollab.onTripOpen();
 }
 
 function showItineraryView() {
@@ -6351,6 +6356,7 @@ function renderSavedTrips() {
         <h3>${esc(trip.title)}</h3>
         <p>${esc(trip.destination)} · ${when}</p>
         <p class="saved-trip-sub">${(trip.places || []).length}곳 · ${costLabel(trip)}</p>
+        ${trip.shared ? `<p class="shared-badge">👥 같이 짜는 일정 · ${trip.shared.role === "owner" ? "내가 만듦" : trip.shared.role === "editor" ? "같이 편집" : "보기만"}</p>` : ""}
       </div>
       <button class="btn-ctrl btn-delete" style="padding:8px 12px; font-size:12px;">삭제</button>
     `;
@@ -6358,7 +6364,6 @@ function renderSavedTrips() {
     card.querySelector(".btn-delete").addEventListener("click", () => deleteSavedTrip(trip.id));
     container.appendChild(card);
   });
-  if (railHtml && railDay !== 1) container.insertAdjacentHTML("beforeend", railHtml);
 }
 
 window.loadSavedTrip = function(tripId) {
@@ -6373,8 +6378,13 @@ window.deleteSavedTrip = async function(tripId) {
   const index = state.savedTrips.findIndex(t => t.id === tripId);
   if (index < 0) return;
   const trip = state.savedTrips[index];
-  if (!(await uiConfirm(`"${trip.title}" 일정을 삭제할까요?`, { okText: "삭제", danger: true }))) return;
+  const shared = trip.shared;
+  const ask = !shared ? `"${trip.title}" 일정을 삭제할까요?`
+    : shared.role === "owner" ? `"${trip.title}"은 같이 짜는 일정이에요. 삭제하면 함께하는 모든 사람에게서 지워지고 되돌릴 수 없어요.`
+    : `"${trip.title}"은 같이 짜는 일정이에요. 내 목록에서 빼면 이 일정에서 나가게 돼요.`;
+  if (!(await uiConfirm(ask, { okText: shared && shared.role !== "owner" ? "나가기" : "삭제", danger: true }))) return;
   state.savedTrips.splice(index, 1);
+  if (shared) { saveToLocalStorage(); renderSavedTrips(); showToast(shared.role === "owner" ? "같이 짜던 일정을 지웠어요." : "일정에서 나갔어요.", 3000); return; }
   saveToLocalStorage();
   renderSavedTrips();
   showToast(`"${trip.title}" 일정을 삭제했습니다.`, 6000, {
