@@ -1,7 +1,7 @@
 // Routy service worker: 앱 파일은 네트워크 우선(최신 유지) + 오프라인 시 캐시,
 // 지도 타일·폰트·Leaflet 등 외부 정적 리소스는 캐시 우선. AI/장소검색 API는 캐시하지 않음.
-const VERSION = "routy-v70";
-const APP_SHELL = ["./", "index.html", "styles.css", "layout.css", "icons.js", "ui.js", "app.js", "picker.js", "ai.js", "templates.js", "recos.js", "mapdata.js", "mascot.js", "sync.js", "cute.css", "manifest.json", "icon.svg", "icon-192.png", "apple-touch-icon.png"];
+const VERSION = "routy-v71";
+const APP_SHELL = ["./", "index.html", "styles.css", "layout.css", "icons.js", "ui.js", "app.js", "picker.js", "ai.js", "templates.js", "recos.js", "mapdata.js", "mascot.js", "sync.js", "terms.html", "privacy.html", "legal.css", "cute.css", "manifest.json", "icon.svg", "icon-192.png", "apple-touch-icon.png"];
 
 // 지도 라이브러리도 설치 시점에 미리 받아 둠 (첫 실행 직후 오프라인 대비)
 const EXTERNAL = [
@@ -36,7 +36,7 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
 
-  if (url.hostname.includes("generativelanguage.googleapis.com") || url.hostname.includes("places.googleapis.com") || url.hostname.includes("nominatim.openstreetmap.org") || url.hostname.endsWith(".supabase.co")) {
+  if (url.hostname.includes("generativelanguage.googleapis.com") || url.hostname.includes("places.googleapis.com") || url.hostname.includes("nominatim.openstreetmap.org") || url.hostname.endsWith(".supabase.co") || url.hostname === "challenges.cloudflare.com") {
     return; // 항상 네트워크
   }
 

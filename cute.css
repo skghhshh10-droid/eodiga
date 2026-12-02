@@ -778,3 +778,80 @@ html[data-theme="dark"] .ag-brand h1 { color: var(--primary-solid); }
 .ag-card { margin: 0 !important; padding: 18px !important; }
 .ag-card .acct-tabs { margin-top: 0; }
 .ag-foot { margin: 16px 6px 0; text-align: center; font-size: 13px; line-height: 1.5; color: var(--text-muted); }
+
+/* =========================================================
+   v71: 로그인 강화 — 가입 단계, 비밀번호 규칙, 2단계 인증
+   ========================================================= */
+.ag-title { font-size: 20px; margin: 0 0 12px; }
+.ag-divider { display: flex; align-items: center; gap: 10px; margin: 18px 0 10px; color: var(--text-muted); font-size: 13px; }
+.ag-divider::before, .ag-divider::after { content: ""; flex: 1; height: 1px; background: var(--border-color); }
+.account-card .btn-secondary.acct-main { margin-top: 0; }
+
+/* 가입 단계 표시 */
+.su-steps { list-style: none; display: flex; gap: 4px; padding: 0; margin: 0 0 16px; }
+.su-steps li { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted); position: relative; }
+.su-steps li b { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; background: var(--bg-color); border: 1px solid var(--border-color); }
+.su-steps li.on { color: var(--text-color); font-weight: 800; }
+.su-steps li.on b { background: var(--brand-deep, #0D4F5C); border-color: var(--brand-deep, #0D4F5C); color: #fff; }
+.su-steps li.done b { background: #E3EFF1; border-color: #E3EFF1; color: var(--brand-deep, #0D4F5C); }
+html[data-theme="dark"] .su-steps li.on b { background: var(--primary-solid); border-color: var(--primary-solid); color: #0E1A1F; }
+html[data-theme="dark"] .su-steps li.done b { background: rgba(79,195,212,.18); border-color: transparent; color: var(--primary-solid); }
+.su-tips { margin: 0 0 14px; padding-left: 18px; font-size: 14px; color: var(--text-muted); }
+
+/* 약관 동의 */
+.cs-row { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
+.cs-row input { width: 20px; height: 20px; accent-color: var(--brand-deep, #0D4F5C); flex: 0 0 auto; }
+.cs-row span { flex: 1; }
+.cs-row em { font-style: normal; font-weight: 800; color: var(--brand-deep, #0D4F5C); margin-right: 2px; }
+html[data-theme="dark"] .cs-row em { color: var(--primary-solid); }
+.cs-row em.opt { color: var(--text-muted); }
+.cs-row a { font-size: 13px; color: var(--text-muted); }
+.cs-all { font-weight: 800; padding: 6px 12px; border-radius: 12px; background: var(--bg-color); margin-bottom: 6px; }
+.cs-list { padding: 0 12px; margin-bottom: 12px; }
+
+/* 비밀번호 */
+.pw-wrap { position: relative; }
+.pw-wrap input { padding-right: 70px !important; }
+.pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); min-height: 36px; padding: 0 10px; border: none; border-radius: 8px; background: transparent; color: var(--primary-solid); font-weight: 700; font-size: 13px; cursor: pointer; }
+.pw-meter { display: flex; align-items: center; gap: 4px; margin: -4px 0 6px; }
+.pw-meter i { flex: 0 0 34px; height: 5px; border-radius: 3px; background: var(--border-color); }
+.pw-meter span { margin-left: 6px; font-size: 13px; font-weight: 700; color: var(--text-muted); }
+.pw-meter[data-s="1"] i:nth-child(-n+1) { background: #D9534F; }
+.pw-meter[data-s="2"] i:nth-child(-n+2) { background: #E8A33D; }
+.pw-meter[data-s="3"] i:nth-child(-n+3) { background: #3BA776; }
+.pw-meter[data-s="4"] i:nth-child(-n+4) { background: #2E8B57; }
+.pw-rules { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; margin: 0 0 12px; font-size: 13px; color: var(--text-muted); }
+.pw-rules li::before { content: "○ "; }
+.pw-rules li.ok { color: #2E8B57; font-weight: 700; }
+.pw-rules li.ok::before { content: "✓ "; }
+html[data-theme="dark"] .pw-rules li.ok { color: #6FD39B; }
+.pw-match { min-height: 18px; margin: -6px 0 10px; font-size: 13px; font-weight: 700; }
+.pw-match.ok { color: #2E8B57; } .pw-match.err { color: #C0392B; }
+html[data-theme="dark"] .pw-match.ok { color: #6FD39B; } html[data-theme="dark"] .pw-match.err { color: #FF8A80; }
+
+/* 2단계 인증 */
+.otp-input { font-size: 24px !important; letter-spacing: 8px; text-align: center; font-variant-numeric: tabular-nums; }
+.mfa-steps { padding-left: 20px; margin: 0 0 12px; font-size: 14px; line-height: 1.6; }
+.mfa-qr { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 12px; }
+.mfa-qr img { background: #fff; padding: 8px; border-radius: 12px; border: 1px solid var(--border-color); }
+.mfa-secret { font-size: 13px; color: var(--text-muted); width: 100%; }
+.mfa-secret summary { cursor: pointer; font-weight: 700; color: var(--primary-solid); }
+.mfa-secret code { display: block; word-break: break-all; padding: 8px 10px; border-radius: 8px; background: var(--bg-color); font-size: 14px; letter-spacing: 1px; color: var(--text-color); user-select: all; }
+.cf-box { margin: 4px 0 12px; min-height: 0; }
+
+/* 내 계정 카드 */
+.acct-who { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; }
+.acct-who > div:nth-child(2) { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.acct-who b { font-size: 17px; }
+.acct-who small { font-size: 13px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
+.acct-avatar { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 18px; background: #E3EFF1; color: var(--brand-deep, #0D4F5C); flex: 0 0 auto; }
+html[data-theme="dark"] .acct-avatar { background: rgba(79,195,212,.18); color: var(--primary-solid); }
+.acct-sec { border-top: 1px solid var(--border-color); border-bottom: 1px solid var(--border-color); padding: 6px 0; margin-bottom: 4px; }
+.acct-line { display: flex; justify-content: space-between; align-items: center; min-height: 36px; font-size: 14px; }
+.acct-line b { font-weight: 700; color: var(--text-muted); }
+.acct-line b.on { color: #2E8B57; } .acct-line b.err { color: #C0392B; }
+html[data-theme="dark"] .acct-line b.on { color: #6FD39B; }
+.acct-legal { margin-top: 14px; font-size: 13px; }
+.acct-legal a { color: var(--text-muted); font-size: 13px; }
+.acct-link.danger { color: #C0392B; font-size: 13px; }
+.btn-danger { background: #C0392B; color: #fff; border: none; }
