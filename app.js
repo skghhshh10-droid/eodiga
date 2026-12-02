@@ -353,6 +353,7 @@ document.addEventListener("DOMContentLoaded", () => {
   updateAiNotice();
   setupDietInputs();
   setupTemplateSetup();
+  setupRecosTab();
   setupFlightFit();
   setupPlannerSteps();
 
@@ -428,7 +429,7 @@ function setupNavigation() {
 // --- 주소(해시) 연동: 뒤로 가기·새로고침 시 화면 유지 ---
 let routerSilent = false;
 let navDepth = 0;
-const TAB_ROUTES = { explore: "explore", planner: "planner", trips: "trips", profile: "settings" };
+const TAB_ROUTES = { explore: "explore", recos: "recos", planner: "planner", trips: "trips", profile: "settings" };
 
 function currentRouteFor(tabName) {
   if (tabName === "itinerary" && state.activeTrip) {
@@ -458,7 +459,7 @@ function applyRoute() {
       if (state.activeTrip && !isActiveTripSaved()) showItineraryView();
       else if (loadDraft()) showItineraryView();
       else switchTab("trips");
-    } else if ((m = h.match(/^#\/(explore|planner|trips|settings)$/))) {
+    } else if ((m = h.match(/^#\/(explore|recos|planner|trips|settings)$/))) {
       switchTab(m[1] === "settings" ? "profile" : m[1]);
     } else {
       return false;
@@ -571,6 +572,8 @@ function switchTab(tabName) {
     renderTemplates();
   } else if (tabName === 'profile') {
     renderSettingsTab();
+  } else if (tabName === 'recos') {
+    renderRecosTab();
   }
 }
 
@@ -1073,6 +1076,70 @@ function recoBatches(region) {
   const withLabel = monthly.map(b => Object.assign({ label: label(b) }, b));
   return { current: withLabel[0], past: withLabel.slice(1).concat(base.templates.length ? [base] : []) };
 }
+// 홈 = 이번 달 묶음(전체에서 가장 최근 달), 추천 코스 탭 = 나머지 전부
+function recoSplit() {
+  const all = recoBatches(null);
+  return { current: all.current, past: all.past };
+}
+function homeCurrent(region) {
+  const cur = recoSplit().current;
+  return Object.assign({}, cur, { templates: cur.templates.filter(t => !region || tplRegion(t) === region) });
+}
+// 추천 코스 분류: 국내 / 일본 / 중국 / 대만
+function tplCountry(t) {
+  if (tplRegion(t) === "domestic") return "국내";
+  const c = templateCenter(t);
+  const text = `${t.destination || ""} ${t.title || ""}`;
+  if (/대만|타이|가오슝|타이난|타이중|화롄|지우펀/.test(text) || (c && c.lat < 26 && c.lng < 123)) return "대만";
+  if (/일본|도쿄|오사카|교토|후쿠오카|삿포로|홋카이도|오키나와|나고야|규슈/.test(text) || (c && c.lng >= 128.5)) return "일본";
+  return "중국";
+}
+const RECO_CATS = ["전체", "국내", "일본", "중국", "대만"];
+let recosCat = (() => { try { return localStorage.getItem("routy_recos_cat") || "전체"; } catch (e) { return "전체"; } })();
+let recosQuery = "";
+
+function renderRecosTab() {
+  const list = document.getElementById("recos-list");
+  const filter = document.getElementById("recos-filter");
+  if (!list || !filter) return;
+  const past = recoSplit().past;
+  const allT = past.flatMap(b => b.templates);
+  if (!RECO_CATS.includes(recosCat)) recosCat = "전체";
+  const count = c => c === "전체" ? allT.length : allT.filter(t => tplCountry(t) === c).length;
+  filter.innerHTML = RECO_CATS.filter(c => c === "전체" || count(c))
+    .map(c => `<button type="button" class="recos-chip ${recosCat === c ? "on" : ""}" data-cat="${c}">${c} <small>${count(c)}</small></button>`).join("");
+  filter.querySelectorAll("[data-cat]").forEach(b => b.addEventListener("click", () => {
+    recosCat = b.dataset.cat;
+    try { localStorage.setItem("routy_recos_cat", recosCat); } catch (e) {}
+    renderRecosTab();
+  }));
+  const q = (document.getElementById("recos-search-input") || {}).value;
+  recosQuery = String(q || "").trim().toLowerCase();
+  list.innerHTML = "";
+  let n = 0;
+  past.forEach(b => {
+    const items = b.templates.filter(t => (recosCat === "전체" || tplCountry(t) === recosCat) && matchesQuery(t, recosQuery));
+    if (!items.length) return;
+    const h = document.createElement("h3");
+    h.className = "past-month";
+    h.innerHTML = `${esc(b.label)} <small>${items.length}</small>`;
+    list.appendChild(h);
+    const grid = document.createElement("div");
+    grid.className = "template-list recos-grid";
+    items.forEach(t => grid.appendChild(templateCardEl(t)));
+    list.appendChild(grid);
+    n += items.length;
+  });
+  if (!n) {
+    list.innerHTML = `<div class="no-search-results"><div class="no-results-icon">${window.icon("search", 32)}</div>
+      <p>${allT.length ? "조건에 맞는 코스가 없어요." : "아직 지난 추천이 없어요. 매달 1일에 새 추천이 나오면 지난 코스가 여기로 모여요."}</p></div>`;
+  }
+}
+function setupRecosTab() {
+  const input = document.getElementById("recos-search-input");
+  if (input) input.addEventListener("input", () => renderRecosTab());
+}
+
 function tplTheme(t) {
   const th = t && t.theme;
   return th && th.c1 && th.c2 ? { c1: th.c1, c2: th.c2, emoji: th.emoji || "✈️" } : destTheme(t && t.destination);
@@ -1310,7 +1377,7 @@ function setupHomeRail(rail) {
 function renderRegionTabs() {
   const box = document.getElementById("home-region");
   if (!box) return;
-  const n = r => { const b = recoBatches(r); return b.current.templates.length; };
+  const n = r => homeCurrent(r).templates.length;
   box.innerHTML = `
     <button type="button" class="region-tab ${homeRegion === "domestic" ? "on" : ""}" data-region="domestic">🇰🇷 국내 <small>${n("domestic")}</small></button>
     <button type="button" class="region-tab ${homeRegion === "overseas" ? "on" : ""}" data-region="overseas">✈️ 해외 <small>${n("overseas")}</small></button>`;
@@ -1327,9 +1394,11 @@ function renderRegionTabs() {
 function renderHomeTabs(batches) {
   const tabs = document.getElementById("home-tabs");
   const title = document.getElementById("home-section-title");
-  if (title) title.textContent = homePage === 2 ? "지난 추천" : (batches.current.label === "추천 코스" ? "추천 코스" : batches.current.label);
+  if (title) title.textContent = batches.current.label === "추천 코스" ? "추천 코스" : `이번 달 추천 · ${batches.current.label.replace(" 추천", "")}`;
   const sub = document.getElementById("home-section-sub");
-  if (sub) sub.textContent = homePage === 2 ? "예전에 나왔던 코스도 그대로 열 수 있어요" : (batches.current.headline || "누르면 동선을 보고 일정을 맞춰요");
+  if (sub) sub.textContent = batches.current.headline || "누르면 동선을 보고 일정을 맞춰요";
+  if (tabs) { tabs.innerHTML = ""; tabs.hidden = true; }
+  return;
   if (!tabs) return;
   if (!batches.past.length) { tabs.innerHTML = ""; tabs.hidden = true; homePage = 1; return; }
   tabs.hidden = false;
@@ -1356,8 +1425,9 @@ function renderTemplates() {
   const searchInput = document.getElementById("explore-search-input");
   const query = searchInput ? searchInput.value.trim().toLowerCase() : "";
   renderRegionTabs();
-  const batches = recoBatches(homeRegion);
-  if (!batches.past.length) homePage = 1;
+  const split = recoSplit();
+  const batches = { current: homeCurrent(homeRegion), past: split.past.map(b => Object.assign({}, b, { templates: b.templates.filter(t => tplRegion(t) === homeRegion) })).filter(b => b.templates.length) };
+  homePage = 1;
   renderHomeTabs(batches);
   const mapWrap = document.getElementById("dest-map-wrap");
 
@@ -1393,12 +1463,20 @@ function renderTemplates() {
   if (matches.length) {
     container.classList.remove("single");
     matches.forEach(t => container.appendChild(templateCardEl(t)));
+    const pastN = split.past.reduce((a, b) => a + b.templates.length, 0);
+    if (pastN && !query) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "recos-more";
+      more.innerHTML = `지난 추천 코스 ${pastN}개 더 보기 →`;
+      more.addEventListener("click", () => switchTab("recos"));
+      container.appendChild(more);
+    }
     return;
   }
   const inPast = query && batches.past.some(b => b.templates.some(t => matchesQuery(t, query)));
   const other = homeRegion === "domestic" ? "overseas" : "domestic";
-  const ob = recoBatches(other);
-  const inOther = query && [ob.current].concat(ob.past).some(b => b.templates.some(t => matchesQuery(t, query)));
+  const inOther = query && homeCurrent(other).templates.some(t => matchesQuery(t, query));
   renderNoResult(container, query, searchInput, inPast, inOther ? other : "");
 }
 
@@ -1408,14 +1486,19 @@ function renderNoResult(container, query, searchInput, inPast, otherRegion) {
   noResult.innerHTML = `
     <div class="no-results-icon">${window.icon("search", 32)}</div>
     <p>"<strong>${esc(query)}</strong>"에 맞는 추천 코스가 여기엔 없어요.</p>
-    ${otherRegion ? `<button class="btn btn-sm btn-secondary" style="margin-top:10px" id="btn-search-region">${otherRegion === "overseas" ? "해외" : "국내"} 추천에서 보기</button>` : inPast ? `<button class="btn btn-sm btn-secondary" style="margin-top:10px" id="btn-search-past">지난 추천에서 보기</button>` : `<span>AI 플래너에서 바로 일정을 만들어 보세요!</span>`}
+    ${otherRegion ? `<button class="btn btn-sm btn-secondary" style="margin-top:10px" id="btn-search-region">${otherRegion === "overseas" ? "해외" : "국내"} 추천에서 보기</button>` : inPast ? `<button class="btn btn-sm btn-secondary" style="margin-top:10px" id="btn-search-past">추천 코스 탭에서 보기</button>` : `<span>AI 플래너에서 바로 일정을 만들어 보세요!</span>`}
     <button class="btn btn-sm btn-primary" style="margin-top:12px" id="btn-explore-to-planner">"${esc(query)}" AI로 일정 만들기</button>
   `;
   container.appendChild(noResult);
   const reg = document.getElementById("btn-search-region");
   if (reg) reg.addEventListener("click", () => { homeRegion = otherRegion; try { localStorage.setItem("routy_home_region", homeRegion); } catch (e) {} homePage = 1; homeMapPick = null; renderTemplates(); });
   const past = document.getElementById("btn-search-past");
-  if (past) past.addEventListener("click", () => { homePage = 2; renderTemplates(); });
+  if (past) past.addEventListener("click", () => {
+    recosCat = "전체";
+    switchTab("recos");
+    const ri = document.getElementById("recos-search-input");
+    if (ri) { ri.value = searchInput.value.trim(); renderRecosTab(); }
+  });
   const go = document.getElementById("btn-explore-to-planner");
   if (go) go.addEventListener("click", () => {
     document.getElementById("input-destination").value = searchInput.value.trim();
@@ -3011,7 +3094,7 @@ function formatMinutes(m) {
 
 
 
-const APP_VERSION = "v66";
+const APP_VERSION = "v67";
 
 // --- 목적지별 표지 색·그림 (사진 대신 저작권 걱정 없는 색과 이모지) ---
 const DEST_THEMES = [
