@@ -942,7 +942,7 @@ function renderSettingsTab() {
   document.getElementById("setting-places-sort").value = s.placesSort || "rating";
   try { document.getElementById("setting-origin").value = localStorage.getItem("routy_origin") || DEFAULT_ORIGIN; } catch (e) {}
   document.getElementById("places-limit").textContent = window.RoutyAI.PLACES_DAILY_LIMIT;
-  document.getElementById("places-usage").textContent = s.placesKey ? `(오늘 ${window.RoutyAI.placesUsage().n}회 사용)` : "";
+  document.getElementById("places-usage").textContent = window.RoutyAI.hasPlacesKey() ? `(오늘 ${window.RoutyAI.placesUsage().n}회 사용)` : "";
   const statusEl = document.getElementById("settings-status");
   if (statusEl && !statusEl.textContent) {
     statusEl.textContent = s.apiKey ? "API 키가 등록되어 있습니다." : "";
@@ -959,7 +959,7 @@ function renderSettingsExtras() {
   if (ai) {
     const ok = window.RoutyAI.hasApiKey();
     ai.className = "ai-state " + (ok ? "ok" : "no");
-    ai.textContent = ok ? "연결됨" : "키 필요";
+    ai.textContent = !ok ? "로그인 필요" : window.RoutyAI.usingServerAI() ? "연결됨" : "내 키 사용 중";
   }
   const th = document.getElementById("set-theme-state");
   if (th) th.textContent = document.documentElement.getAttribute("data-theme") === "dark" ? "켜짐" : "꺼짐";
@@ -3100,7 +3100,7 @@ function formatMinutes(m) {
 
 
 
-const APP_VERSION = "v73";
+const APP_VERSION = "v74";
 
 // --- 목적지별 표지 색·그림 (사진 대신 저작권 걱정 없는 색과 이모지) ---
 const DEST_THEMES = [

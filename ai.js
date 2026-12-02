@@ -22,8 +22,24 @@
     walk: "도보 위주. 걸어서 이동 가능한 범위로 촘촘하게, 먼 곳만 대중교통"
   };
 
-  // Google Places 키 (웹사이트 제한 걸린 공개용 키만 여기에 넣기)
-  const DEFAULT_PLACES_KEY = "AIzaSyDRnpb7y9YUvDBsK2lblV4awL1wFTxqO64"; // 웹사이트(github.io) + Places API (New)만 허용된 키
+  // Google 키는 앱에 넣지 않음: 로그인한 사용자는 Supabase 'google' 함수가 서버의 키로 대신 부름.
+  // (설정 '고급'에 본인 키를 넣으면 그 키로 직접 부름)
+  const S = () => window.RoutySync;
+  const serverOn = () => { try { return !!(S() && S().info().ready); } catch (e) { return false; } };
+  const fnUrl = path => `${S().url}/functions/v1/google/${path}`;
+  async function fnHeaders(extra) {
+    const token = await S().token();
+    if (!token) throw new Error("로그인이 필요해요.");
+    return Object.assign({ Authorization: `Bearer ${token}`, apikey: S().key }, extra || {});
+  }
+  async function fnError(res, what) {
+    let e = {};
+    try { e = ((await res.json()) || {}).error || {}; } catch (x) {}
+    if (e.code === "daily_limit") return new Error(e.message || `오늘 ${what} 사용량을 다 썼어요. 내일 다시 쓸 수 있어요.`);
+    if (e.code === "server_key_missing") return new Error(`서버에 ${what} 키가 아직 없어요. 운영자에게 알려 주세요.`);
+    if (res.status === 401) return new Error("로그인이 만료됐어요. 다시 로그인해 주세요.");
+    return null;
+  }
   const PLACES_DAILY_LIMIT = 100;
   const PLACES_USAGE_KEY = "routy_places_usage";
 
@@ -36,13 +52,13 @@
         model: s.model || DEFAULT_MODEL,
         kakaoKey: s.kakaoKey || "",
         naverKey: s.naverKey === undefined ? DEFAULT_NAVER_KEY : s.naverKey,
-        placesKey: s.placesKey || DEFAULT_PLACES_KEY, // 빈 값이 저장돼 있어도 기본 키 사용
+        placesKey: s.placesKey || "",
         placesSort: s.placesSort === "count" ? "count" : "rating",
         noSpicy: !!s.noSpicy,
         avoidFoods: s.avoidFoods ? String(s.avoidFoods).slice(0, 100) : ""
       };
     } catch (e) {
-      return { apiKey: "", model: DEFAULT_MODEL, kakaoKey: "", naverKey: DEFAULT_NAVER_KEY, placesKey: DEFAULT_PLACES_KEY, placesSort: "rating", noSpicy: false, avoidFoods: "" };
+      return { apiKey: "", model: DEFAULT_MODEL, kakaoKey: "", naverKey: DEFAULT_NAVER_KEY, placesKey: "", placesSort: "rating", noSpicy: false, avoidFoods: "" };
     }
   }
 
@@ -53,8 +69,9 @@
   }
 
   function hasApiKey() {
-    return !!getSettings().apiKey;
+    return !!getSettings().apiKey || serverOn();
   }
+  const usingServerAI = () => !getSettings().apiKey && serverOn();
 
   // ---------- Gemini 호출 ----------
   const STYLE_LABELS = {
@@ -290,7 +307,9 @@
 
   async function callGemini(prompt, { signal, onProgress } = {}) {
     const { apiKey, model } = getSettings();
-    if (!apiKey) throw new Error("설정에서 Gemini API 키를 먼저 등록해 주세요.");
+    const viaServer = !apiKey && serverOn();
+    if (!apiKey && !viaServer) throw new Error("로그인하면 AI를 쓸 수 있어요.");
+    const authHeaders = viaServer ? await fnHeaders() : null;
 
     const ctrl = new AbortController();
     let timedOut = false;
@@ -306,9 +325,11 @@
     };
     const totalTimer = setTimeout(() => { timedOut = true; ctrl.abort(); }, TOTAL_TIMEOUT_MS);
 
-    const send = (withThinking) => fetch(`${API_BASE}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+    const send = (withThinking) => fetch(viaServer
+      ? fnUrl(`gemini?model=${encodeURIComponent(model)}`)
+      : `${API_BASE}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      headers: viaServer ? Object.assign({ "Content-Type": "application/json" }, authHeaders) : { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: Object.assign(
@@ -323,6 +344,10 @@
       bumpIdle();
       if (onProgress) onProgress({ phase: "waiting" });
       let res = await send(true);
+      if (!res.ok && viaServer && (res.status === 429 || res.status === 503 || res.status === 401)) {
+        const fe = await fnError(res.clone(), "AI");
+        if (fe) throw fe;
+      }
       if (!res.ok) {
         let data = await res.json().catch(() => ({}));
         let msg = (data.error && data.error.message) || res.statusText;
@@ -432,7 +457,7 @@
   // ---------- Google Places: 주변 식당 별점·리뷰수 ----------
   // 별점/리뷰수는 Google 약관상 저장하면 안 되므로 호출 결과는 메모리에서만 쓴다.
   function hasPlacesKey() {
-    return !!getSettings().placesKey;
+    return !!getSettings().placesKey || serverOn();
   }
 
   // 식당 정보 줄(별점·영업 중)은 한도 끝 25회를 남겨 둔다 → 끼니 1위 식당 고르기가 항상 먼저
@@ -485,7 +510,8 @@
 
   async function placesRequest(endpoint, body, lat, lng, opts = {}) {
     const key = getSettings().placesKey;
-    if (!key) throw new Error("설정에서 Google Places 키를 넣어야 쓸 수 있어요.");
+    const viaServer = !key && serverOn();
+    if (!key && !viaServer) throw new Error("로그인하면 식당 추천을 쓸 수 있어요.");
     if (typeof lat !== "number" || typeof lng !== "number") throw new Error("이 장소는 위치 정보가 없어 주변을 찾을 수 없어요.");
     if (placesUsage().n >= PLACES_DAILY_LIMIT) {
       throw new Error(`오늘 조회 한도(${PLACES_DAILY_LIMIT}회)를 다 썼어요. 내일 다시 쓸 수 있어요.`);
@@ -493,19 +519,30 @@
     countPlacesCall();
     let res;
     try {
-      res = await fetch(`https://places.googleapis.com/v1/places:${endpoint}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Goog-Api-Key": key,
-          "X-Goog-FieldMask": PLACE_FIELDS.map(f => "places." + f).join(",")
-        },
-        body: JSON.stringify(body),
-        signal: opts.signal
-      });
+      res = viaServer
+        ? await fetch(fnUrl("places-search"), {
+          method: "POST",
+          headers: await fnHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ endpoint, request: body }),
+          signal: opts.signal
+        })
+        : await fetch(`https://places.googleapis.com/v1/places:${endpoint}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": key,
+            "X-Goog-FieldMask": PLACE_FIELDS.map(f => "places." + f).join(",")
+          },
+          body: JSON.stringify(body),
+          signal: opts.signal
+        });
     } catch (e) {
       if (e.name === "AbortError") throw e;
       throw new Error("Google Places에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.");
+    }
+    if (!res.ok && viaServer) {
+      const fe = await fnError(res.clone(), "장소 검색");
+      if (fe) throw fe;
     }
     if (!res.ok) {
       let msg = "";
@@ -546,13 +583,17 @@
   // 고른 식당의 정보 (별점·영업시간 등) — 저장하지 않고 화면에 보여 줄 때만 받아 온다
   async function placeDetails(id, opts = {}) {
     const key = getSettings().placesKey;
-    if (!key) throw new Error("Google Places 키가 없어요.");
+    const viaServer = !key && serverOn();
+    if (!key && !viaServer) throw new Error("로그인하면 식당 정보를 볼 수 있어요.");
     if (placesUsage().n >= PLACES_DAILY_LIMIT - DETAILS_RESERVE) throw new Error("오늘 정보 조회는 여기까지예요(식당 고르기용으로 남겨 둠).");
     countPlacesCall();
-    const res = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(id)}?languageCode=ko`, {
-      headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": PLACE_FIELDS.join(",") },
-      signal: opts.signal
-    });
+    const res = viaServer
+      ? await fetch(fnUrl(`places-detail?id=${encodeURIComponent(id)}`), { headers: await fnHeaders(), signal: opts.signal })
+      : await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(id)}?languageCode=ko`, {
+        headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": PLACE_FIELDS.join(",") },
+        signal: opts.signal
+      });
+    if (!res.ok && viaServer) { const fe = await fnError(res.clone(), "장소 검색"); if (fe) throw fe; }
     if (!res.ok) throw new Error(`Google Places 오류 (${res.status})`);
     return mapPlace(await res.json());
   }
@@ -788,7 +829,7 @@
 
   window.RoutyAI = {
     DEFAULT_MODEL,
-    getSettings, saveSettings, hasApiKey,
+    getSettings, saveSettings, hasApiKey, usingServerAI,
     generateTrip, refineTrip, testApiKey,
     searchPlaces, encodeTrip, decodeTrip, normalizeTime, normalizeMove, MOVE_MODES, suggestRestaurants, suggestSpots, SPOT_CATS,
     hasPlacesKey, placesNearby, placesText, placeDetails, placesUsage, PLACES_DAILY_LIMIT
