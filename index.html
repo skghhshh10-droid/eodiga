@@ -41,7 +41,7 @@
       <nav class="desktop-nav">
         <button class="desktop-nav-item active" data-tab="explore"><i data-icon="compass"></i><span>홈</span></button>
         <button class="desktop-nav-item" data-tab="recos"><i data-icon="flag"></i><span>추천 코스</span></button>
-        <button class="desktop-nav-item" data-tab="planner"><i data-icon="sparkles"></i><span>AI 플래너</span></button>
+        <button class="desktop-nav-item" data-tab="planner"><i data-icon="sparkles"></i><span>플래너</span></button>
         <button class="desktop-nav-item" data-tab="trips"><i data-icon="calendar"></i><span>내 여행</span></button>
         <button class="desktop-nav-item" data-tab="profile"><i data-icon="sliders"></i><span>설정</span></button>
       </nav>
@@ -96,10 +96,14 @@
       <!-- SCREEN: Planner Form & Loading -->
       <section id="screen-planner" class="app-screen">
         <header class="app-header">
-          <h2>AI 플래너</h2>
+          <h2>플래너</h2>
         </header>
-        
-        <div class="screen-content scrollable">
+        <div class="planner-seg" role="tablist" aria-label="플래너">
+          <button type="button" class="planner-seg-btn on" data-pane="make" role="tab" aria-selected="true">일정 만들기</button>
+          <button type="button" class="planner-seg-btn" data-pane="friends" role="tab" aria-selected="false">친구·가족 <b class="seg-badge" id="seg-friends-n" hidden></b></button>
+        </div>
+
+        <div class="screen-content scrollable" id="planner-main">
           <form id="planner-form" onsubmit="event.preventDefault();">
             <div id="planner-greet"></div>
             <div class="plan-mode" id="plan-mode" role="radiogroup" aria-label="일정 만드는 방법">
@@ -302,6 +306,23 @@
           <div class="pick-board" id="pick-board" hidden></div>
         </div>
 
+        <!-- 플래너 > 친구·가족: 맺기와 같이 짜는 일정 -->
+        <div class="screen-content scrollable" id="planner-friends" hidden>
+          <div class="settings-card friends-card" id="friends-card" hidden></div>
+          <div class="settings-card" id="shared-trips-card">
+            <h3>같이 짜는 일정</h3>
+            <div id="shared-trips-list"></div>
+          </div>
+          <div class="settings-card collab-howto">
+            <h3>같이 짜는 방법</h3>
+            <ol>
+              <li>위에서 <b>초대 링크</b>를 보내 친구·가족을 맺어요.</li>
+              <li>내 여행에서 일정을 열고 오른쪽 위 <b>⋯ → 같이 짜기</b>를 눌러요.</li>
+              <li>맺은 사람을 <b>같이 편집</b> 또는 <b>보기만</b>으로 추가하면 끝이에요. 고친 내용은 바로 서로의 화면에 보여요.</li>
+            </ol>
+          </div>
+        </div>
+
         <!-- Inner Screen: AI Generating Loading Screen -->
         <div id="planner-loading-overlay" class="loading-overlay">
           <div class="loading-mascot" id="loading-mascot"></div>
@@ -445,7 +466,6 @@
         </header>
         <div class="screen-content scrollable">
           <div class="settings-card account-card" id="account-card"></div>
-          <div class="settings-card friends-card" id="friends-card" hidden></div>
 
           <div class="settings-card settings-me">
             <h3>나</h3>
@@ -519,7 +539,7 @@
         </button>
         <button class="nav-item" data-tab="planner">
           <span class="nav-icon"><i data-icon="sparkles" data-size="24"></i></span>
-          <span class="nav-label">AI 플래너</span>
+          <span class="nav-label">플래너</span>
         </button>
         <button class="nav-item" data-tab="trips">
           <span class="nav-icon"><i data-icon="calendar" data-size="24"></i></span>

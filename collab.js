@@ -89,6 +89,7 @@
     if (!S.info().ready) { box.hidden = true; return; }
     box.hidden = false;
     box.innerHTML = friendsCardHtml();
+    updateSegBadge();
     box.querySelectorAll("[data-inv]").forEach(b => b.addEventListener("click", () => makeInvite(b.dataset.inv)));
     const sh = $("inv-share"); if (sh) sh.addEventListener("click", () => shareInvite(lastInvite));
     const go = $("inv-go"); if (go) go.addEventListener("click", () => acceptFlow($("inv-input").value));
@@ -228,7 +229,7 @@
         </li>`).join("")}</ul>
       ${isOwner ? `
         <h4 class="collab-sub">친구·가족 추가</h4>
-        ${friends === null ? `<p class="settings-hint">불러오는 중…</p>` : !candidates.length ? `<p class="settings-hint">${(friends || []).length ? "맺은 사람을 모두 추가했어요." : "아직 맺은 친구·가족이 없어요. 설정에서 초대 링크를 보내 주세요."}</p>
+        ${friends === null ? `<p class="settings-hint">불러오는 중…</p>` : !candidates.length ? `<p class="settings-hint">${(friends || []).length ? "맺은 사람을 모두 추가했어요." : "아직 맺은 친구·가족이 없어요. 플래너 > 친구·가족에서 초대 링크를 보내 주세요."}</p>
           ${(friends || []).length ? "" : `<button type="button" class="btn btn-sm btn-secondary" id="collab-to-friends">친구 초대하러 가기</button>`}` : `
           <ul class="mb-list">${candidates.map(f => `
             <li class="mb-item">
@@ -249,7 +250,7 @@
       renderSheet();
     }));
     const tf = $("collab-to-friends");
-    if (tf) tf.addEventListener("click", () => { closeSheet(); if (typeof switchTab === "function") switchTab("profile"); setTimeout(() => { const c = $("friends-card"); if (c) c.scrollIntoView({ behavior: "smooth", block: "start" }); }, 100); });
+    if (tf) tf.addEventListener("click", () => { closeSheet(); if (typeof switchTab === "function") switchTab("planner"); if (window.showPlannerPane) window.showPlannerPane("friends"); });
     const lv = $("collab-leave");
     if (lv) lv.addEventListener("click", async () => {
       if (!(await confirmDlg("이 일정에서 나갈까요? 내 여행 목록에서 빠지고, 다시 들어오려면 만든 사람이 추가해 줘야 해요.", { okText: "나가기", danger: true }))) return;
@@ -424,6 +425,7 @@
     else if (type === "conflict") toast("다른 사람이 먼저 고친 내용이 있어 최신으로 맞췄어요. 방금 고친 건 다시 해 주세요.", 4500);
     else if (type === "removed") toast(`'${data.titles[0]}'${data.titles.length > 1 ? ` 외 ${data.titles.length - 1}개` : ""} 같이 짜던 일정에서 빠졌어요.`, 4000);
     else if (type === "updated") renderBar();
+    renderSharedList();
   });
 
   // 로그인 마치면: 친구 목록·초대 처리
@@ -440,6 +442,35 @@
   });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && RT.tripId && !RT.joined) RT.connect(); });
 
+  // 플래너 > 친구·가족: 같이 짜는 일정 목록
+  async function renderSharedList() {
+    const box = $("shared-trips-list");
+    if (!box) return;
+    const list = (state.savedTrips || []).filter(t => t && t.shared);
+    if (!list.length) {
+      box.innerHTML = `<p class="settings-hint">아직 같이 짜는 일정이 없어요. 내 여행에서 일정을 열고 ⋯ → '같이 짜기'로 시작해 보세요.</p>`;
+      return;
+    }
+    await loadProfiles(list.map(t => t.shared.ownerId));
+    box.innerHTML = `<ul class="mb-list">${list.map(t => `
+      <li class="mb-item sh-item" data-open="${esc(t.id)}" role="button" tabindex="0">
+        <span class="fr-ava" aria-hidden="true">👥</span>
+        <span class="fr-name"><b>${esc(t.title || "일정")}</b><small>${t.shared.role === "owner" ? "내가 만듦" : `${esc(nick(t.shared.ownerId))}님이 만듦`} · ${ROLE[t.shared.role]}</small></span>
+        <span class="cb-more">열기 ›</span>
+      </li>`).join("")}</ul>`;
+    box.querySelectorAll("[data-open]").forEach(el => {
+      const go = () => { if (typeof loadSavedTrip === "function") loadSavedTrip(el.dataset.open); };
+      el.addEventListener("click", go);
+      el.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+    });
+  }
+  function updateSegBadge() {
+    const b = $("seg-friends-n");
+    if (!b) return;
+    const n = (friends || []).length;
+    b.hidden = !n; b.textContent = n || "";
+  }
+
   async function refreshFriends() { if (!S.info().ready) return; await loadFriends(); renderFriendsCard(); }
-  window.RoutyCollab = { openSheet, onTripOpen, onTripClose, guardEdit, renderFriendsCard, refreshFriends, _rt: RT };
+  window.RoutyCollab = { openSheet, onTripOpen, onTripClose, guardEdit, renderFriendsCard, refreshFriends, renderSharedList, _rt: RT };
 })();

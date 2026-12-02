@@ -922,3 +922,16 @@ html[data-theme="dark"] .rel-chip.family { background: rgba(232,140,80,.18); col
 #screen-itinerary.trip-readonly [data-menu="top1"] { display: none !important; }
 .usage-row { display: flex; gap: 14px; flex-wrap: wrap; margin: 2px 0 12px; font-size: 14px; color: var(--text-muted); }
 .usage-row b { color: var(--text-color); }
+
+/* v76: 플래너 = 일정 만들기 | 친구·가족 */
+.planner-seg { display: flex; gap: 6px; margin: 4px 16px 6px; padding: 4px; border-radius: 14px; background: var(--card-bg); border: 1px solid var(--border-color); }
+.planner-seg-btn { flex: 1; min-height: 42px; border: none; border-radius: 10px; background: transparent; color: var(--text-muted); font-size: 15px; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.planner-seg-btn.on { background: var(--brand-deep, #0D4F5C); color: #fff; }
+html[data-theme="dark"] .planner-seg-btn.on { background: var(--primary-solid); color: #0E1A1F; }
+.seg-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; font-size: 12px; display: inline-grid; place-items: center; background: rgba(255,255,255,.25); }
+.planner-seg-btn:not(.on) .seg-badge { background: var(--bg-color); color: var(--text-color); }
+@media (min-width: 700px) { .planner-seg { max-width: 560px; margin-left: auto; margin-right: auto; } }
+#planner-friends .settings-card { margin-bottom: 14px; }
+.sh-item { cursor: pointer; }
+.collab-howto ol { padding-left: 20px; margin: 4px 0 0; font-size: 14.5px; line-height: 1.7; }
+.seg-badge[hidden] { display: none !important; }
