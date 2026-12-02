@@ -1,11 +1,16 @@
-// 어디가 클라우드 동기화 (Supabase)
-// - 로그인: 이메일로 받은 6자리 코드, 또는 메일 속 링크
-// - 내 여행(state.savedTrips)을 사용자별 trips 테이블과 주고받음. 기기에는 지금처럼 먼저 저장(오프라인 우선)
+// 어디가 계정·동기화 (Supabase)
+// - 가입: 약관 동의 → 이메일·비밀번호 → 메일 확인 → 닉네임
+// - 로그인: 이메일·비밀번호(+ 2단계 인증을 켰으면 OTP 앱 코드), 비밀번호 찾기, 메일 링크
+// - 내 여행(state.savedTrips)을 사용자별 trips 테이블과 주고받음. 기기에 먼저 저장(오프라인 우선)
 // - 외부 라이브러리 없이 fetch로 Supabase Auth·REST API를 직접 부름
-// 공개해도 되는 값만 둠: 프로젝트 주소 + publishable 키 (데이터는 RLS로 본인 것만 접근)
+// 공개해도 되는 값만 둠: 프로젝트 주소 + publishable 키 + (있으면) 캡차 사이트 키
 (function () {
   const SB_URL = "https://uasqxglbitrmjsgqoqbx.supabase.co";
   const SB_KEY = "sb_publishable_0JweVRl_2PmxG5v9WSYFxQ_bFPKBkgV";
+  // Cloudflare Turnstile 사이트 키(공개용). 비어 있으면 캡차 없이 동작.
+  // 넣은 뒤 Supabase 대시보드 Attack Protection에서 캡차를 켜야 실제로 검사됨
+  const TURNSTILE_SITEKEY = "";
+  const TERMS_VERSION = "2026-12-02";
   const K_SESSION = "routy_sb_session";
   const K_PUSHED = "routy_sync_pushed"; // 서버와 마지막으로 맞춘 일정별 내용 지문 {id: hash}
   const K_LAST = "routy_sync_last";     // 마지막 동기화 시각(ms)
@@ -16,6 +21,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
     del(k) { try { localStorage.removeItem(k); } catch (e) {} }
   };
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
   let session = ls.get(K_SESSION, null);
   let status = { busy: false, error: "", last: ls.get(K_LAST, 0) };
@@ -38,7 +44,7 @@
       status.justSignedIn = true;
       status.linkType = p.get("type") || "";
     } else if (p.get("error_description")) {
-      status.error = p.get("error_code") === "otp_expired" ? "로그인 링크가 만료됐어요. 다시 받아 주세요." : "로그인하지 못했어요. 다시 시도해 주세요.";
+      status.error = p.get("error_code") === "otp_expired" ? "메일 링크가 만료됐어요. 다시 받아 주세요." : "로그인하지 못했어요. 다시 시도해 주세요.";
     }
     history.replaceState(null, "", location.pathname + location.search + (p.get("type") === "recovery" ? "#/settings" : ""));
   })();
@@ -61,20 +67,46 @@
     return data;
   }
 
+  // JWT 안의 로그인 단계(aal1: 비밀번호까지, aal2: 2단계 인증까지)
+  function jwtClaims(token) {
+    try {
+      const b = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      return JSON.parse(decodeURIComponent(escape(atob(b + "===".slice((b.length + 3) % 4)))));
+    } catch (e) { return {}; }
+  }
+  const aal = () => (session && jwtClaims(session.access_token).aal) || "aal1";
+
+  function pickUser(u) {
+    if (!u) return null;
+    const meta = u.user_metadata || {};
+    return {
+      id: u.id, email: u.email,
+      nickname: meta.nickname || "",
+      factors: (u.factors || []).map(f => ({ id: f.id, type: f.factor_type, status: f.status, name: f.friendly_name || "" }))
+    };
+  }
   function saveSession(s) {
     session = {
       access_token: s.access_token,
       refresh_token: s.refresh_token,
       expires_at: Date.now() + (Number(s.expires_in) || 3600) * 1000,
-      user: s.user ? { id: s.user.id, email: s.user.email } : (session && session.user) || null
+      user: s.user ? pickUser(s.user) : (session && session.user) || null
     };
     ls.set(K_SESSION, session);
   }
+  async function loadUser() {
+    if (!session) return null;
+    const u = await req("/auth/v1/user");
+    session.user = pickUser(u);
+    ls.set(K_SESSION, session);
+    return session.user;
+  }
+  const verifiedFactor = () => session && session.user && (session.user.factors || []).find(f => f.status === "verified" && f.type === "totp");
+  const needMfa = () => !!(session && verifiedFactor() && aal() !== "aal2");
+  const needProfile = () => !!(session && session.user && !needMfa() && !session.user.nickname);
 
   let refreshing = null;
-  async function accessToken() {
-    if (!session) return null;
-    if (session.expires_at - 60000 > Date.now()) return session.access_token;
+  async function refreshNow() {
     if (!refreshing) {
       refreshing = (async () => {
         try {
@@ -86,7 +118,12 @@
         } finally { refreshing = null; }
       })();
     }
-    await refreshing;
+    return refreshing;
+  }
+  async function accessToken() {
+    if (!session) return null;
+    if (session.expires_at - 60000 > Date.now()) return session.access_token;
+    await refreshNow();
     return session && session.access_token;
   }
 
@@ -98,6 +135,60 @@
     status.last = 0;
     emit();
   }
+
+  // --- 캡차 (Cloudflare Turnstile): 사이트 키가 있을 때만 ---
+  const captcha = {
+    on: !!TURNSTILE_SITEKEY,
+    token: "", widget: null, loading: null,
+    load() {
+      if (!this.on) return Promise.resolve();
+      if (window.turnstile) return Promise.resolve();
+      if (!this.loading) this.loading = new Promise((ok, no) => {
+        const s = document.createElement("script");
+        s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+        s.async = true; s.onload = ok; s.onerror = no;
+        document.head.appendChild(s);
+      });
+      return this.loading;
+    },
+    async mount(el) {
+      if (!this.on || !el) return;
+      try { await this.load(); } catch (e) { return; }
+      this.token = "";
+      this.widget = window.turnstile.render(el, {
+        sitekey: TURNSTILE_SITEKEY, language: "ko", theme: document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light",
+        callback: t => { this.token = t; }, "expired-callback": () => { this.token = ""; }
+      });
+    },
+    meta() {
+      if (!this.on) return undefined;
+      if (!this.token) throw new Error("'사람입니다' 확인을 먼저 끝내 주세요.");
+      return { captcha_token: this.token };
+    },
+    reset() { if (this.on && window.turnstile && this.widget !== null) { try { window.turnstile.reset(this.widget); } catch (e) {} this.token = ""; } }
+  };
+  const withCaptcha = body => { const m = captcha.meta(); if (m) body.gotrue_meta_security = m; return body; };
+
+  // --- 비밀번호 규칙: 8자 이상 + 영문 + 숫자 ---
+  function pwCheck(pw) {
+    pw = String(pw || "");
+    const r = { len: pw.length >= 8, letter: /[A-Za-z]/.test(pw), digit: /\d/.test(pw), space: !/\s/.test(pw) };
+    r.ok = r.len && r.letter && r.digit && r.space;
+    let score = 0;
+    if (pw.length >= 8) score++;
+    if (pw.length >= 12) score++;
+    if (/[A-Za-z]/.test(pw) && /\d/.test(pw)) score++;
+    if (/[^A-Za-z0-9]/.test(pw) || (/[a-z]/.test(pw) && /[A-Z]/.test(pw))) score++;
+    if (/^(.)\1+$/.test(pw) || /^(?:0123|1234|2345|3456|4567|5678|6789|abcd|qwer|asdf|pass)/i.test(pw)) score = Math.min(score, 1);
+    r.score = r.ok ? Math.max(1, score) : Math.min(score, 1);
+    r.label = ["", "약함", "보통", "좋음", "아주 좋음"][r.score] || "";
+    return r;
+  }
+  function requirePw(pw) {
+    const r = pwCheck(pw);
+    if (!r.ok) throw new Error("비밀번호는 8자 이상, 영문과 숫자를 함께 넣어 주세요.");
+  }
+
 
   // 일정 내용 지문 (바뀌었는지 비교용)
   function hash(str) {
@@ -184,17 +275,16 @@
   }
 
   let running = null;
+  let again = false;
   async function syncNow() {
     if (!session) return;
     if (running) { again = true; return running; }
     status.busy = true; status.error = ""; emit();
     running = (async () => {
+      await null; // 바로 끝나는 경우에도 running이 먼저 정해지도록
       try {
-        if (!session.user) {
-          const u = await req("/auth/v1/user");
-          session.user = { id: u.id, email: u.email };
-          ls.set(K_SESSION, session);
-        }
+        if (!session.user) await loadUser();
+        if (needMfa() || needProfile()) return; // 로그인 절차가 끝나야 맞춤
         await pull();
         await push();
         status.last = Date.now();
@@ -209,37 +299,93 @@
     })();
     return running;
   }
-  let again = false;
 
   let timer = null;
   let suppress = false;
   function schedule(ms) {
-    if (!session || suppress) return;
+    if (!session || suppress || needMfa()) return;
     clearTimeout(timer);
     timer = setTimeout(syncNow, ms === undefined ? 1500 : ms);
   }
 
+  const back = () => location.origin + location.pathname;
+  async function afterLogin() {
+    try { await loadUser(); } catch (e) {}
+    status.error = ""; emit();
+    if (!needMfa()) await syncNow();
+  }
+
   const api = {
     url: SB_URL,
+    termsVersion: TERMS_VERSION,
+    captchaOn: captcha.on,
     info() {
+      const u = (session && session.user) || {};
       return {
-        signedIn: !!session,
-        email: (session && session.user && session.user.email) || ls.get(K_PENDING_EMAIL, ""),
+        signedIn: !!session && !needMfa(),
+        ready: !!session && !needMfa() && !needProfile(),
+        needMfa: needMfa(),
+        needProfile: needProfile(),
+        email: u.email || ls.get(K_PENDING_EMAIL, ""),
+        nickname: u.nickname || "",
+        mfaOn: !!verifiedFactor(),
         busy: status.busy, error: status.error, last: status.last
       };
     },
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    // 로그인 메일 보내기 (코드 + 링크)
+    pwCheck,
+    mountCaptcha: el => captcha.mount(el),
+
+    // 가입: 약관 동의 기록은 사용자 정보(user_metadata)에 함께 저장
+    async signUp(email, password, consent) {
+      email = String(email || "").trim();
+      if (!EMAIL_RE.test(email)) throw new Error("이메일 주소를 확인해 주세요.");
+      requirePw(password);
+      const now = new Date().toISOString();
+      const data = { terms_version: TERMS_VERSION, terms_agreed_at: now, privacy_agreed_at: now, age14_confirmed: true, marketing: !!(consent && consent.marketing) };
+      let s;
+      try {
+        s = await req(`/auth/v1/signup?redirect_to=${encodeURIComponent(back())}`, { method: "POST", auth: false, body: withCaptcha({ email, password, data }) });
+      } catch (e) { captcha.reset(); throw new Error(authMsg(e)); }
+      captcha.reset();
+      if (s && s.access_token) { saveSession(s); await afterLogin(); return { signedIn: true }; }
+      const u = (s && (s.user || s)) || {};
+      if (Array.isArray(u.identities) && !u.identities.length) throw new Error("이미 가입된 이메일이에요. 로그인해 주세요.");
+      ls.set(K_PENDING_EMAIL, email);
+      return { signedIn: false, needConfirm: true };
+    },
+    async resendSignup(email) {
+      email = String(email || ls.get(K_PENDING_EMAIL, "")).trim();
+      try { await req(`/auth/v1/resend?redirect_to=${encodeURIComponent(back())}`, { method: "POST", auth: false, body: withCaptcha({ type: "signup", email }) }); }
+      catch (e) { captcha.reset(); throw new Error(e.status === 429 ? "메일을 너무 자주 요청했어요. 1분쯤 뒤에 다시 시도해 주세요." : "메일을 다시 보내지 못했어요. 잠시 뒤 다시 시도해 주세요."); }
+      captcha.reset();
+    },
+    async signIn(email, password) {
+      email = String(email || "").trim();
+      if (!EMAIL_RE.test(email)) throw new Error("이메일 주소를 확인해 주세요.");
+      if (!password) throw new Error("비밀번호를 넣어 주세요.");
+      try {
+        const s = await req("/auth/v1/token?grant_type=password", { method: "POST", auth: false, body: withCaptcha({ email, password }) });
+        saveSession(s);
+      } catch (e) { captcha.reset(); throw new Error(authMsg(e)); }
+      captcha.reset();
+      ls.del(K_PENDING_EMAIL);
+      await afterLogin();
+      return api.info();
+    },
+    // 메일 링크 로그인(비밀번호 없이)
     async sendCode(email) {
       email = String(email || "").trim();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("이메일 주소를 확인해 주세요.");
-      const back = location.origin + location.pathname;
+      if (!EMAIL_RE.test(email)) throw new Error("이메일 주소를 확인해 주세요.");
       try {
-        await req(`/auth/v1/otp?redirect_to=${encodeURIComponent(back)}`, { method: "POST", auth: false, body: { email, create_user: true } });
+        await req(`/auth/v1/otp?redirect_to=${encodeURIComponent(back())}`, { method: "POST", auth: false, body: withCaptcha({ email, create_user: false }) });
       } catch (e) {
+        captcha.reset();
         if (e.status === 429) throw new Error("메일을 너무 자주 요청했어요. 1분쯤 뒤에 다시 시도해 주세요.");
+        if (e.status === 422 || e.status === 400) throw new Error("가입된 이메일이 아니에요. 먼저 회원가입해 주세요.");
         throw new Error("메일을 보내지 못했어요. 잠시 뒤 다시 시도해 주세요.");
       }
+      captcha.reset();
       ls.set(K_PENDING_EMAIL, email);
     },
     async verifyCode(email, code) {
@@ -249,53 +395,74 @@
       try {
         const s = await req("/auth/v1/verify", { method: "POST", auth: false, body: { type: "email", email, token: code } });
         saveSession(s);
-      } catch (e) {
-        throw new Error("코드가 맞지 않거나 만료됐어요. 다시 받아 주세요.");
-      }
+      } catch (e) { throw new Error("코드가 맞지 않거나 만료됐어요. 다시 받아 주세요."); }
       ls.del(K_PENDING_EMAIL);
-      status.error = "";
-      emit();
-      await syncNow();
-    },
-    // 이메일 + 비밀번호
-    async signUp(email, password) {
-      email = String(email || "").trim();
-      checkCreds(email, password);
-      const back = location.origin + location.pathname;
-      let s;
-      try {
-        s = await req(`/auth/v1/signup?redirect_to=${encodeURIComponent(back)}`, { method: "POST", auth: false, body: { email, password } });
-      } catch (e) { throw new Error(authMsg(e)); }
-      if (s && s.access_token) { saveSession(s); status.error = ""; emit(); await syncNow(); return { signedIn: true }; }
-      // 이미 가입된 메일이면 Supabase가 빈 사용자(identities 없음)를 돌려줌
-      const u = (s && (s.user || s)) || {};
-      if (Array.isArray(u.identities) && !u.identities.length) throw new Error("이미 가입된 이메일이에요. 로그인해 주세요.");
-      ls.set(K_PENDING_EMAIL, email);
-      return { signedIn: false, needConfirm: true };
-    },
-    async signIn(email, password) {
-      email = String(email || "").trim();
-      checkCreds(email, password);
-      try {
-        const s = await req("/auth/v1/token?grant_type=password", { method: "POST", auth: false, body: { email, password } });
-        saveSession(s);
-      } catch (e) { throw new Error(authMsg(e)); }
-      ls.del(K_PENDING_EMAIL);
-      status.error = ""; emit();
-      await syncNow();
+      await afterLogin();
     },
     async resetPassword(email) {
       email = String(email || "").trim();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("이메일 주소를 먼저 넣어 주세요.");
-      const back = location.origin + location.pathname;
-      try { await req(`/auth/v1/recover?redirect_to=${encodeURIComponent(back)}`, { method: "POST", auth: false, body: { email } }); }
-      catch (e) { throw new Error(e.status === 429 ? "메일을 너무 자주 요청했어요. 잠시 뒤 다시 시도해 주세요." : "메일을 보내지 못했어요. 잠시 뒤 다시 시도해 주세요."); }
+      if (!EMAIL_RE.test(email)) throw new Error("이메일 주소를 먼저 넣어 주세요.");
+      try { await req(`/auth/v1/recover?redirect_to=${encodeURIComponent(back())}`, { method: "POST", auth: false, body: withCaptcha({ email }) }); }
+      catch (e) { captcha.reset(); throw new Error(e.status === 429 ? "메일을 너무 자주 요청했어요. 잠시 뒤 다시 시도해 주세요." : "메일을 보내지 못했어요. 잠시 뒤 다시 시도해 주세요."); }
+      captcha.reset();
     },
     async setPassword(password) {
-      if (String(password || "").length < 6) throw new Error("비밀번호는 6자 이상으로 해 주세요.");
+      requirePw(password);
       try { await req("/auth/v1/user", { method: "PUT", body: { password } }); }
       catch (e) { throw new Error(authMsg(e)); }
     },
+    async setNickname(name) {
+      name = String(name || "").trim().replace(/\s+/g, " ");
+      if (name.length < 2 || name.length > 12) throw new Error("닉네임은 2~12자로 정해 주세요.");
+      if (/[<>"'`\\]/.test(name)) throw new Error("닉네임에 < > \" ' ` \\ 는 쓸 수 없어요.");
+      try {
+        const u = await req("/auth/v1/user", { method: "PUT", body: { data: { nickname: name } } });
+        session.user = pickUser(u);
+        ls.set(K_SESSION, session);
+      } catch (e) { throw new Error(authMsg(e)); }
+      emit();
+      await syncNow();
+    },
+
+    // --- 2단계 인증 (OTP 앱, TOTP) ---
+    async mfaVerifyLogin(code) {
+      const f = verifiedFactor();
+      if (!f) return;
+      await challengeVerify(f.id, code);
+      await afterLogin();
+    },
+    async mfaEnrollStart() {
+      // 끝내지 못한 등록은 정리
+      try { await loadUser(); } catch (e) {}
+      for (const f of ((session.user && session.user.factors) || []).filter(f => f.status !== "verified")) {
+        try { await req(`/auth/v1/factors/${f.id}`, { method: "DELETE" }); } catch (e) {}
+      }
+      const d = new Date();
+      const r = await req("/auth/v1/factors", { method: "POST", body: { factor_type: "totp", friendly_name: `어디가 ${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`, issuer: "어디가" } });
+      return { id: r.id, qr: r.totp && r.totp.qr_code, secret: r.totp && r.totp.secret };
+    },
+    async mfaEnrollFinish(factorId, code) {
+      await challengeVerify(factorId, code);
+      await loadUser();
+      emit();
+    },
+    async mfaDisable() {
+      const f = verifiedFactor();
+      if (!f) return;
+      try { await req(`/auth/v1/factors/${f.id}`, { method: "DELETE" }); }
+      catch (e) { throw new Error("2단계 인증을 끄지 못했어요. 다시 로그인한 뒤 시도해 주세요."); }
+      try { await refreshNow(); } catch (e) {}
+      await loadUser();
+      emit();
+    },
+
+    // 회원 탈퇴: 계정과 서버의 내 여행을 지움(이 기기의 일정은 남김)
+    async deleteAccount() {
+      try { await req("/rest/v1/rpc/delete_my_account", { method: "POST", body: {} }); }
+      catch (e) { throw new Error(needMfa() ? "2단계 인증을 먼저 통과해 주세요." : "탈퇴하지 못했어요. 잠시 뒤 다시 시도해 주세요."); }
+      clearSession();
+    },
+
     takeLinkType() { const t = status.linkType || ""; status.linkType = ""; return t; },
     async signOut() {
       try { if (session) await req("/auth/v1/logout", { method: "POST" }); } catch (e) {}
@@ -307,31 +474,43 @@
   };
   window.RoutySync = api;
 
-  function checkCreds(email, password) {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("이메일 주소를 확인해 주세요.");
-    if (String(password || "").length < 6) throw new Error("비밀번호는 6자 이상으로 해 주세요.");
+  async function challengeVerify(factorId, code) {
+    code = String(code || "").replace(/\s/g, "");
+    if (!/^\d{6}$/.test(code)) throw new Error("OTP 앱에 보이는 6자리 숫자를 넣어 주세요.");
+    let ch;
+    try { ch = await req(`/auth/v1/factors/${factorId}/challenge`, { method: "POST", body: {} }); }
+    catch (e) { throw new Error(e.status === 429 ? "시도가 너무 많아요. 잠시 뒤 다시 해 주세요." : "인증을 시작하지 못했어요. 다시 시도해 주세요."); }
+    try {
+      const s = await req(`/auth/v1/factors/${factorId}/verify`, { method: "POST", body: { challenge_id: ch.id, code } });
+      saveSession(s);
+    } catch (e) { throw new Error(e.status === 429 ? "시도가 너무 많아요. 잠시 뒤 다시 해 주세요." : "코드가 맞지 않아요. 앱에 지금 보이는 숫자를 넣어 주세요."); }
   }
+
   function authMsg(e) {
     const code = (e.data && (e.data.error_code || e.data.code)) || "";
     const m = String(e.message || "");
     if (code === "invalid_credentials" || /Invalid login credentials/i.test(m)) return "이메일이나 비밀번호가 맞지 않아요.";
     if (code === "email_not_confirmed" || /not confirmed/i.test(m)) return "메일 확인이 아직이에요. 받은 메일의 링크를 누른 뒤 다시 로그인해 주세요.";
     if (code === "user_already_exists" || /already registered/i.test(m)) return "이미 가입된 이메일이에요. 로그인해 주세요.";
-    if (code === "weak_password" || /password/i.test(m) && /weak|short|characters/i.test(m)) return "비밀번호가 너무 쉬워요. 더 길게 만들어 주세요.";
+    if (code === "weak_password" || (/password/i.test(m) && /weak|short|characters|contain/i.test(m))) return "비밀번호가 너무 쉬워요. 8자 이상, 영문과 숫자를 함께 넣어 주세요.";
     if (code === "same_password") return "지금 쓰는 비밀번호와 달라야 해요.";
-    if (e.status === 429 || code === "over_email_send_rate_limit") return "요청이 너무 많아요. 잠시 뒤 다시 시도해 주세요.";
+    if (code === "captcha_failed" || /captcha/i.test(m)) return "'사람입니다' 확인이 만료됐어요. 다시 체크해 주세요.";
+    if (code === "insufficient_aal") return "2단계 인증을 먼저 통과해 주세요.";
+    if (e.status === 429 || /rate limit/i.test(code)) return "요청이 너무 많아요. 잠시 뒤 다시 시도해 주세요.";
     if (navigator.onLine === false) return "인터넷에 연결되어 있지 않아요.";
     return "잠시 문제가 생겼어요. 다시 시도해 주세요.";
   }
 
-  // 앱이 준비되면 한 번 맞추고, 다시 앱으로 돌아올 때·온라인이 될 때도 맞춤
+  // 앱이 준비되면 사용자 정보를 새로 받고 한 번 맞춤. 앱으로 돌아올 때·온라인이 될 때도 맞춤
   window.addEventListener("load", () => {
     if (!session) { if (status.error) emit(); return; }
     setTimeout(async () => {
+      try { await loadUser(); } catch (e) {}
+      emit();
       await syncNow();
       if (status.justSignedIn) {
         status.justSignedIn = false;
-        if (typeof showToast === "function") showToast("로그인했어요. 내 여행을 이 계정에 맞춰 둘게요.", 3000);
+        if (api.info().ready && typeof showToast === "function") showToast("로그인했어요. 내 여행을 이 계정에 맞춰 둘게요.", 3000);
       }
     }, 300);
   });
@@ -339,14 +518,22 @@
   window.addEventListener("online", () => schedule(500));
 })();
 
-// --- 설정 화면의 '로그인 · 동기화' 카드 ---
+// --- 로그인 화면(첫 접속)과 설정의 '계정' 카드 ---
 (function () {
   const S = window.RoutySync;
   const $ = id => document.getElementById(id);
-  const escHtml = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  let mode = "login";   // login | signup | link | sent | confirm | newpw
+  const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const toast = (t, ms) => { if (typeof showToast === "function") showToast(t, ms || 3000); };
+
+  // 화면 상태
+  let mode = "login";      // login | su1 | su2 | su3 | forgot | link | linksent | (자동) mfa | profile
+  let panel = "";          // 설정 카드 안: "" | pw | mfa | mfaoff | delete
   let msg = "", okMsg = "";
   let draftEmail = "";
+  let consent = { terms: false, privacy: false, age: false, marketing: false };
+  let fromSignup = false;
+  let enroll = null;       // { id, qr, secret }
+  let resendAt = 0;
 
   function ago(ms) {
     if (!ms) return "아직 안 맞췄어요";
@@ -356,66 +543,167 @@
     const h = Math.round(m / 60);
     return h < 24 ? `${h}시간 전에 맞췄어요` : `${Math.round(h / 24)}일 전에 맞췄어요`;
   }
-  const toast = (t, ms) => { if (typeof showToast === "function") showToast(t, ms || 3000); };
-  const busyBtn = (b, label) => { if (b) { b.disabled = true; b.textContent = label; } };
+  const alerts = st => `${okMsg ? `<div class="acct-status ok" role="status">${esc(okMsg)}</div>` : ""}${msg || st.error ? `<div class="acct-status err" role="alert">${esc(msg || st.error)}</div>` : ""}`;
+  const steps = n => `<ol class="su-steps" aria-label="가입 단계">${["약관 동의", "계정 만들기", "메일 확인", "닉네임"].map((t, i) =>
+    `<li class="${i + 1 < n ? "done" : i + 1 === n ? "on" : ""}"><b>${i + 1}</b><span>${t}</span></li>`).join("")}</ol>`;
+  const emailField = (label = "이메일") => `<div class="form-group"><label for="acct-email">${label}</label>
+    <input type="email" id="acct-email" placeholder="you@example.com" autocomplete="email" inputmode="email" value="${esc(draftEmail)}"></div>`;
+  const pwField = (id, label, auto) => `<div class="form-group"><label for="${id}">${label}</label>
+    <div class="pw-wrap"><input type="password" id="${id}" autocomplete="${auto}" spellcheck="false">
+    <button type="button" class="pw-eye" data-eye="${id}" aria-label="비밀번호 보기">보기</button></div></div>`;
+  const pwRules = () => `<div class="pw-meter" id="pw-meter" aria-live="polite"><i></i><i></i><i></i><i></i><span></span></div>
+    <ul class="pw-rules" id="pw-rules"><li data-r="len">8자 이상</li><li data-r="letter">영문 포함</li><li data-r="digit">숫자 포함</li><li data-r="space">띄어쓰기 없음</li></ul>`;
+  const captchaBox = () => S.captchaOn ? `<div class="cf-box" id="cf-box"></div>` : "";
 
-  function signedInHtml(st) {
-    if (mode === "newpw") return `
-      <h3>새 비밀번호 만들기</h3>
-      <p class="settings-desc"><b>${escHtml(st.email || "")}</b> 계정의 새 비밀번호를 정해 주세요.</p>
-      <div class="form-group"><label for="acct-newpw">새 비밀번호 (6자 이상)</label>
-        <input type="password" id="acct-newpw" autocomplete="new-password" minlength="6"></div>
-      <button type="button" class="btn btn-primary acct-main" id="acct-setpw">비밀번호 바꾸기</button>
-      <button type="button" class="btn btn-sm btn-secondary acct-back" id="acct-skip">나중에</button>
-      ${msg ? `<div class="acct-status err">${escHtml(msg)}</div>` : ""}`;
+  // ---------- 로그인 전(첫 화면) ----------
+  function gateHtml(st) {
+    if (st.needMfa) return `
+      <h3 class="ag-title">2단계 인증</h3>
+      <p class="settings-desc">OTP 앱(Google OTP 등)의 <b>어디가</b> 항목에 보이는 6자리 숫자를 넣어 주세요.</p>
+      <div class="form-group"><label for="mfa-code">인증 코드</label>
+        <input type="text" id="mfa-code" class="otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"></div>
+      <button type="button" class="btn btn-primary acct-main" id="mfa-go">확인</button>
+      <div class="acct-links"><button type="button" class="acct-link" id="acct-out2">다른 계정으로 로그인</button></div>
+      ${alerts(st)}`;
+    if (st.needProfile) return `
+      ${fromSignup ? steps(4) : ""}
+      <h3 class="ag-title">닉네임 정하기</h3>
+      <p class="settings-desc">앱에서 나를 부를 이름이에요. 나중에 친구와 일정을 같이 짤 때 보여요. 설정에서 언제든 바꿀 수 있어요.</p>
+      <div class="form-group"><label for="nick">닉네임 (2~12자)</label>
+        <input type="text" id="nick" maxlength="12" autocomplete="nickname" placeholder="예: 광주여행자"></div>
+      <button type="button" class="btn btn-primary acct-main" id="nick-go">시작하기</button>
+      ${alerts(st)}`;
+    if (mode === "su1") {
+      const all = consent.terms && consent.privacy && consent.age && consent.marketing;
+      const req = consent.terms && consent.privacy && consent.age;
+      return `${steps(1)}
+        <h3 class="ag-title">약관에 동의해 주세요</h3>
+        <label class="cs-row cs-all"><input type="checkbox" id="cs-all" ${all ? "checked" : ""}><span>모두 동의해요</span></label>
+        <div class="cs-list">
+          <label class="cs-row"><input type="checkbox" data-cs="terms" ${consent.terms ? "checked" : ""}><span><em>[필수]</em> 이용약관</span><a href="terms.html" target="_blank" rel="noopener">보기</a></label>
+          <label class="cs-row"><input type="checkbox" data-cs="privacy" ${consent.privacy ? "checked" : ""}><span><em>[필수]</em> 개인정보 수집·이용</span><a href="privacy.html" target="_blank" rel="noopener">보기</a></label>
+          <label class="cs-row"><input type="checkbox" data-cs="age" ${consent.age ? "checked" : ""}><span><em>[필수]</em> 만 14세 이상이에요</span></label>
+          <label class="cs-row"><input type="checkbox" data-cs="marketing" ${consent.marketing ? "checked" : ""}><span><em class="opt">[선택]</em> 새 추천 코스 소식 메일 받기</span></label>
+        </div>
+        <button type="button" class="btn btn-primary acct-main" id="su1-next" ${req ? "" : "disabled"}>다음</button>
+        <div class="acct-links"><button type="button" class="acct-link" data-mode="login">이미 계정이 있어요 · 로그인</button></div>
+        ${alerts(st)}`;
+    }
+    if (mode === "su2") return `${steps(2)}
+        <h3 class="ag-title">계정 만들기</h3>
+        ${emailField()}
+        ${pwField("acct-pass", "비밀번호", "new-password")}
+        ${pwRules()}
+        ${pwField("acct-pass2", "비밀번호 확인", "new-password")}
+        <div class="pw-match" id="pw-match" aria-live="polite"></div>
+        ${captchaBox()}
+        <button type="button" class="btn btn-primary acct-main" id="su2-go">가입하기</button>
+        <div class="acct-links"><button type="button" class="acct-link" data-mode="su1">이전 단계</button></div>
+        ${alerts(st)}`;
+    if (mode === "su3") {
+      const wait = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+      return `${steps(3)}
+        <h3 class="ag-title">메일을 확인해 주세요</h3>
+        <p class="settings-desc"><b>${esc(draftEmail)}</b>로 가입 확인 메일을 보냈어요. 메일의 링크를 한 번 누른 뒤, 이 화면으로 돌아와 로그인하면 돼요.</p>
+        <ul class="su-tips"><li>메일이 안 보이면 스팸함도 확인해 주세요.</li><li>링크는 다른 기기·브라우저에서 눌러도 괜찮아요.</li></ul>
+        ${captchaBox()}
+        <button type="button" class="btn btn-primary acct-main" id="su3-login">메일 확인했어요 · 로그인</button>
+        <button type="button" class="btn btn-sm btn-secondary acct-back" id="su3-resend" ${wait ? "disabled" : ""}>${wait ? `메일 다시 보내기 (${wait}초)` : "메일 다시 보내기"}</button>
+        ${alerts(st)}`;
+    }
+    if (mode === "forgot") return `
+        <h3 class="ag-title">비밀번호 찾기</h3>
+        <p class="settings-desc">가입한 이메일로 재설정 링크를 보내 드려요. 링크를 누르면 새 비밀번호를 정할 수 있어요.</p>
+        ${emailField()}
+        ${captchaBox()}
+        <button type="button" class="btn btn-primary acct-main" id="fg-go">재설정 메일 받기</button>
+        <div class="acct-links"><button type="button" class="acct-link" data-mode="login">로그인으로 돌아가기</button></div>
+        ${alerts(st)}`;
+    if (mode === "link") return `
+        <h3 class="ag-title">메일 링크로 로그인</h3>
+        <p class="settings-desc">비밀번호 없이, 메일의 링크를 누르면 로그인돼요. 홈 화면에 설치한 앱에서는 링크가 다른 브라우저로 열릴 수 있어요.</p>
+        ${emailField()}
+        ${captchaBox()}
+        <button type="button" class="btn btn-primary acct-main" id="lk-go">로그인 링크 받기</button>
+        <div class="acct-links"><button type="button" class="acct-link" data-mode="login">비밀번호로 로그인</button></div>
+        ${alerts(st)}`;
+    if (mode === "linksent") return `
+        <h3 class="ag-title">메일을 보냈어요</h3>
+        <p class="settings-desc"><b>${esc(draftEmail)}</b>로 로그인 링크를 보냈어요. 메일의 링크를 눌러 주세요.</p>
+        <div class="acct-links"><button type="button" class="acct-link" data-mode="login">로그인으로 돌아가기</button></div>
+        ${alerts(st)}`;
+    // login
     return `
-      <h3>로그인 · 동기화 <span class="ai-state ok">켜짐</span></h3>
-      <p class="settings-desc"><b>${escHtml(st.email || "로그인됨")}</b> 계정으로 내 여행을 맞추고 있어요. 휴대폰·아이패드 어디서든 같은 일정이 보여요.</p>
-      <div class="acct-status ${st.error ? "err" : ""}">${st.busy ? "맞추는 중…" : escHtml(st.error || ago(st.last))}</div>
+      <h3 class="ag-title">로그인</h3>
+      ${emailField()}
+      ${pwField("acct-pass", "비밀번호", "current-password")}
+      ${captchaBox()}
+      <button type="button" class="btn btn-primary acct-main" id="li-go">로그인</button>
+      <div class="acct-links">
+        <button type="button" class="acct-link" data-mode="forgot">비밀번호를 잊었어요</button>
+        <button type="button" class="acct-link" data-mode="link">메일 링크로 로그인</button>
+      </div>
+      <div class="ag-divider"><span>처음이세요?</span></div>
+      <button type="button" class="btn btn-secondary acct-main" data-mode="su1">회원가입</button>
+      ${alerts(st)}`;
+  }
+
+  // ---------- 로그인 후(설정 카드) ----------
+  function cardHtml(st) {
+    if (panel === "pw") return `
+      <h3>비밀번호 바꾸기</h3>
+      ${pwField("acct-pass", "새 비밀번호", "new-password")}
+      ${pwRules()}
+      ${pwField("acct-pass2", "새 비밀번호 확인", "new-password")}
+      <div class="pw-match" id="pw-match" aria-live="polite"></div>
+      <div class="acct-row"><button type="button" class="btn btn-primary" id="pw-save">바꾸기</button><button type="button" class="btn btn-secondary" data-panel="">취소</button></div>
+      ${alerts(st)}`;
+    if (panel === "mfa") return `
+      <h3>2단계 인증 켜기</h3>
+      <ol class="mfa-steps">
+        <li>휴대폰에 <b>Google OTP</b>나 <b>Microsoft Authenticator</b> 같은 OTP 앱을 설치해요.</li>
+        <li>앱에서 '+' → QR 코드 스캔으로 아래 코드를 찍어요.</li>
+        <li>앱에 생긴 <b>어디가</b> 항목의 6자리 숫자를 넣어요.</li>
+      </ol>
+      ${enroll ? `<div class="mfa-qr">${enroll.qr ? `<img src="${esc(enroll.qr)}" alt="2단계 인증 QR 코드" width="180" height="180">` : ""}
+        <details class="mfa-secret"><summary>QR을 찍을 수 없나요?</summary><p>앱에서 '설정 키 입력'을 고르고 이 키를 넣어 주세요.</p><code>${esc(enroll.secret || "")}</code></details></div>` : `<p class="settings-desc">QR 코드를 만드는 중…</p>`}
+      <div class="form-group"><label for="mfa-code">앱에 보이는 6자리 숫자</label>
+        <input type="text" id="mfa-code" class="otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"></div>
+      <div class="acct-row"><button type="button" class="btn btn-primary" id="mfa-finish" ${enroll ? "" : "disabled"}>켜기</button><button type="button" class="btn btn-secondary" data-panel="">취소</button></div>
+      ${alerts(st)}`;
+    if (panel === "mfaoff") return `
+      <h3>2단계 인증 끄기</h3>
+      <p class="settings-desc">끄면 비밀번호만으로 로그인돼요. 정말 끌까요?</p>
+      <div class="acct-row"><button type="button" class="btn btn-danger" id="mfa-off-go">끄기</button><button type="button" class="btn btn-secondary" data-panel="">취소</button></div>
+      ${alerts(st)}`;
+    if (panel === "delete") return `
+      <h3>회원 탈퇴</h3>
+      <p class="settings-desc">계정과 <b>서버에 저장된 내 여행</b>이 모두 지워지고 되돌릴 수 없어요. 이 기기에 저장된 일정은 남아요.</p>
+      <div class="form-group"><label for="del-confirm">확인을 위해 <b>탈퇴</b>라고 적어 주세요</label><input type="text" id="del-confirm" autocomplete="off"></div>
+      <div class="acct-row"><button type="button" class="btn btn-danger" id="del-go">탈퇴하기</button><button type="button" class="btn btn-secondary" data-panel="">취소</button></div>
+      ${alerts(st)}`;
+    return `
+      <h3>내 계정</h3>
+      <div class="acct-who">
+        <div class="acct-avatar" aria-hidden="true">${esc((st.nickname || st.email || "?").slice(0, 1))}</div>
+        <div><b>${esc(st.nickname || "닉네임 없음")}</b><small>${esc(st.email)}</small></div>
+        <button type="button" class="acct-link" id="nick-edit">바꾸기</button>
+      </div>
+      <div class="acct-sec">
+        <div class="acct-line"><span>내 여행 동기화</span><b class="${st.error ? "err" : ""}">${st.busy ? "맞추는 중…" : esc(st.error || ago(st.last))}</b></div>
+        <div class="acct-line"><span>2단계 인증</span><b class="${st.mfaOn ? "on" : ""}">${st.mfaOn ? "켜짐" : "꺼짐"}</b></div>
+      </div>
       <div class="acct-row">
         <button type="button" class="btn btn-sm btn-secondary" id="acct-sync" ${st.busy ? "disabled" : ""}>지금 맞추기</button>
-        <button type="button" class="btn btn-sm btn-secondary" id="acct-pw">비밀번호 바꾸기</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-panel="pw">비밀번호 바꾸기</button>
+        <button type="button" class="btn btn-sm ${st.mfaOn ? "btn-secondary" : "btn-primary"}" id="mfa-toggle">${st.mfaOn ? "2단계 인증 끄기" : "2단계 인증 켜기"}</button>
         <button type="button" class="btn btn-sm btn-secondary" id="acct-out">로그아웃</button>
-      </div>`;
+      </div>
+      <div class="acct-links acct-legal"><a href="terms.html" target="_blank" rel="noopener">이용약관</a><a href="privacy.html" target="_blank" rel="noopener">개인정보 처리방침</a><button type="button" class="acct-link danger" data-panel="delete">회원 탈퇴</button></div>
+      ${alerts(st)}`;
   }
 
-  function signedOutHtml(st) {
-    const email = escHtml(draftEmail || st.email || "");
-    const tabs = `
-      <div class="acct-tabs" role="tablist">
-        <button type="button" class="acct-tab ${mode === "login" ? "on" : ""}" data-mode="login">로그인</button>
-        <button type="button" class="acct-tab ${mode === "signup" ? "on" : ""}" data-mode="signup">회원가입</button>
-      </div>`;
-    const emailField = `<div class="form-group"><label for="acct-email">이메일</label>
-      <input type="email" id="acct-email" placeholder="you@example.com" autocomplete="email" inputmode="email" value="${email}"></div>`;
-    let body = "";
-    if (mode === "login" || mode === "signup") {
-      body = `${tabs}${emailField}
-        <div class="form-group"><label for="acct-pass">비밀번호${mode === "signup" ? " (6자 이상)" : ""}</label>
-          <input type="password" id="acct-pass" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" minlength="6"></div>
-        <button type="button" class="btn btn-primary acct-main" id="acct-go">${mode === "signup" ? "가입하기" : "로그인"}</button>
-        <div class="acct-links">
-          ${mode === "login" ? `<button type="button" class="acct-link" id="acct-forgot">비밀번호를 잊었어요</button>` : ""}
-          <button type="button" class="acct-link" id="acct-linkmode">비밀번호 없이 메일 링크로</button>
-        </div>`;
-    } else if (mode === "link") {
-      body = `${emailField}
-        <button type="button" class="btn btn-primary acct-main" id="acct-send">로그인 링크 받기</button>
-        <p class="settings-hint">메일의 링크를 누르면 이 사이트로 돌아오면서 로그인돼요. 홈 화면에 설치한 앱에서는 비밀번호 로그인을 쓰세요.</p>
-        <div class="acct-links"><button type="button" class="acct-link" data-mode="login">비밀번호로 로그인</button></div>`;
-    } else if (mode === "sent" || mode === "confirm") {
-      body = `<p class="settings-desc">${mode === "confirm"
-          ? `<b>${email}</b>로 가입 확인 메일을 보냈어요. 메일의 링크를 한 번 눌러 확인한 뒤, 여기서 로그인하면 돼요.`
-          : `<b>${email}</b>로 메일을 보냈어요. 메일의 링크를 눌러 주세요.`}</p>
-        <div class="acct-links"><button type="button" class="acct-link" data-mode="login">로그인 화면으로</button></div>`;
-    }
-    return `
-      ${body}
-      ${okMsg ? `<div class="acct-status ok">${escHtml(okMsg)}</div>` : ""}
-      ${msg || st.error ? `<div class="acct-status err">${escHtml(msg || st.error)}</div>` : ""}`;
-  }
-
-  // 로그인 전에는 앱 위를 덮는 첫 화면(로그인 필수)
+  // ---------- 첫 화면(게이트) ----------
   function gateEl() {
     let g = $("auth-gate");
     if (!g) {
@@ -442,117 +730,216 @@
 
   function render() {
     const st = S.info();
-    if (!st.signedIn && mode === "newpw") mode = "login";
     const card = $("account-card");
     const gate = gateEl();
     let box;
-    if (st.signedIn) {
+    if (st.ready) {
       gate.hidden = true;
       document.documentElement.classList.remove("need-login");
       const gc = $("auth-gate-card"); if (gc) gc.innerHTML = "";
       box = card;
       if (!box) return;
-      box.innerHTML = signedInHtml(st);
+      box.innerHTML = cardHtml(st);
     } else {
       gate.hidden = false;
       document.documentElement.classList.add("need-login");
       if (card) card.innerHTML = "";
       box = $("auth-gate-card");
-      box.innerHTML = signedOutHtml(st);
+      box.innerHTML = gateHtml(st);
     }
     bind(st, box);
-    renderTripsBanner();
+    const cf = $("cf-box"); if (cf) S.mountCaptcha(cf);
+  }
+
+  function setMsg(e) { msg = e && e.message ? e.message : String(e || ""); okMsg = ""; }
+  function busy(btn, label) { if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = label; } }
+
+  function bindPwRules() {
+    const p1 = $("acct-pass"), p2 = $("acct-pass2"), meter = $("pw-meter"), rules = $("pw-rules"), match = $("pw-match");
+    if (!p1 || !rules) return;
+    const upd = () => {
+      const r = S.pwCheck(p1.value);
+      rules.querySelectorAll("li").forEach(li => li.classList.toggle("ok", !!r[li.dataset.r] && p1.value.length > 0));
+      if (meter) {
+        meter.dataset.s = p1.value ? r.score : 0;
+        meter.querySelector("span").textContent = p1.value ? `안전도: ${r.label || "약함"}` : "";
+      }
+      if (p2 && match) {
+        match.textContent = !p2.value ? "" : p2.value === p1.value ? "비밀번호가 같아요" : "비밀번호가 서로 달라요";
+        match.className = "pw-match " + (!p2.value ? "" : p2.value === p1.value ? "ok" : "err");
+      }
+    };
+    p1.addEventListener("input", upd);
+    if (p2) p2.addEventListener("input", upd);
+    upd();
+  }
+  function checkPwPair() {
+    const p1 = $("acct-pass").value, p2 = $("acct-pass2") ? $("acct-pass2").value : p1;
+    if (!S.pwCheck(p1).ok) throw new Error("비밀번호는 8자 이상, 영문과 숫자를 함께 넣어 주세요.");
+    if (p1 !== p2) throw new Error("비밀번호 확인이 서로 달라요.");
+    return p1;
   }
 
   function bind(st, root) {
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
     const keepEmail = () => { const e = $("acct-email"); if (e) draftEmail = e.value.trim(); };
-    root.querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => {
-      keepEmail(); mode = b.dataset.mode; msg = ""; okMsg = ""; render();
+    const enter = (id, btn) => { const el = $(id); if (el) el.addEventListener("keydown", e => { if (e.key === "Enter") { const b = $(btn); if (b && !b.disabled) b.click(); } }); };
+    root.querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => { keepEmail(); mode = b.dataset.mode; msg = ""; okMsg = ""; render(); }));
+    root.querySelectorAll("[data-panel]").forEach(b => b.addEventListener("click", () => { panel = b.dataset.panel; msg = ""; okMsg = ""; render(); }));
+    root.querySelectorAll("[data-eye]").forEach(b => b.addEventListener("click", () => {
+      const i = $(b.dataset.eye); if (!i) return;
+      const show = i.type === "password"; i.type = show ? "text" : "password";
+      b.textContent = show ? "숨기기" : "보기"; b.setAttribute("aria-label", show ? "비밀번호 숨기기" : "비밀번호 보기");
     }));
-    on("acct-linkmode", () => { keepEmail(); mode = "link"; msg = ""; okMsg = ""; render(); });
-    on("acct-go", async e => {
-      keepEmail();
-      const pw = $("acct-pass").value;
-      busyBtn(e.currentTarget, mode === "signup" ? "가입하는 중…" : "로그인 중…");
-      msg = ""; okMsg = "";
-      try {
-        if (mode === "signup") {
-          const r = await S.signUp(draftEmail, pw);
-          if (r.signedIn) toast("가입했어요. 내 여행을 이 계정에 맞췄어요.");
-          else mode = "confirm";
-        } else {
-          await S.signIn(draftEmail, pw);
-          toast("로그인했어요. 내 여행을 이 계정에 맞췄어요.");
-        }
-      } catch (err) { msg = err.message; }
-      render();
+    bindPwRules();
+
+    // 로그인
+    on("li-go", async e => {
+      keepEmail(); busy(e.currentTarget, "로그인 중…"); msg = "";
+      try { const r = await S.signIn(draftEmail, $("acct-pass").value); if (r.ready) toast("로그인했어요. 내 여행을 이 계정에 맞췄어요."); }
+      catch (err) { setMsg(err); }
+      render(); const c = $("mfa-code") || $("nick"); if (c) c.focus();
     });
-    const pass = $("acct-pass");
-    if (pass) pass.addEventListener("keydown", e => { if (e.key === "Enter") $("acct-go").click(); });
-    on("acct-forgot", async e => {
-      keepEmail(); msg = ""; okMsg = "";
-      busyBtn(e.currentTarget, "보내는 중…");
-      try { await S.resetPassword(draftEmail); okMsg = "비밀번호 재설정 메일을 보냈어요. 메일의 링크를 누르면 새 비밀번호를 정할 수 있어요."; }
-      catch (err) { msg = err.message; }
-      render();
-    });
-    on("acct-send", async e => {
+    enter("acct-pass", "li-go");
+
+    // 가입 1: 약관
+    const all = $("cs-all");
+    if (all) all.addEventListener("change", () => { Object.keys(consent).forEach(k => consent[k] = all.checked); render(); });
+    root.querySelectorAll("[data-cs]").forEach(c => c.addEventListener("change", () => { consent[c.dataset.cs] = c.checked; render(); }));
+    on("su1-next", () => { mode = "su2"; msg = ""; render(); const e = $("acct-email"); if (e) e.focus(); });
+    // 가입 2: 계정
+    on("su2-go", async e => {
       keepEmail(); msg = "";
-      busyBtn(e.currentTarget, "보내는 중…");
-      try { await S.sendCode(draftEmail); mode = "sent"; }
-      catch (err) { msg = err.message; }
+      let pw;
+      try { pw = checkPwPair(); } catch (err) { setMsg(err); render(); return; }
+      busy(e.currentTarget, "가입하는 중…");
+      try {
+        const r = await S.signUp(draftEmail, pw, consent);
+        fromSignup = true;
+        if (!r.signedIn) { mode = "su3"; resendAt = Date.now() + 60000; tick(); }
+      } catch (err) { setMsg(err); }
+      render(); const n = $("nick"); if (n) n.focus();
+    });
+    enter("acct-pass2", "su2-go");
+    // 가입 3: 메일 확인
+    on("su3-login", () => { mode = "login"; fromSignup = true; msg = ""; okMsg = "메일 확인을 마쳤다면 로그인해 주세요."; render(); const p = $("acct-pass"); if (p) p.focus(); });
+    on("su3-resend", async e => {
+      busy(e.currentTarget, "보내는 중…"); msg = "";
+      try { await S.resendSignup(draftEmail); okMsg = "확인 메일을 다시 보냈어요."; resendAt = Date.now() + 60000; tick(); }
+      catch (err) { setMsg(err); }
       render();
     });
-    // 로그인 상태
+    // 닉네임
+    on("nick-go", async e => {
+      busy(e.currentTarget, "저장하는 중…"); msg = "";
+      try { await S.setNickname($("nick").value); toast(fromSignup ? "가입을 마쳤어요. 반가워요!" : "닉네임을 정했어요."); fromSignup = false; mode = "login"; }
+      catch (err) { setMsg(err); }
+      render();
+    });
+    enter("nick", "nick-go");
+    // 2단계 인증(로그인 중)
+    on("mfa-go", async e => {
+      busy(e.currentTarget, "확인 중…"); msg = "";
+      try { await S.mfaVerifyLogin($("mfa-code").value); if (S.info().ready) toast("로그인했어요. 내 여행을 이 계정에 맞췄어요."); }
+      catch (err) { setMsg(err); }
+      render();
+    });
+    enter("mfa-code", $("mfa-go") ? "mfa-go" : "mfa-finish");
+    const otp = $("mfa-code"); if (otp) otp.addEventListener("input", () => { otp.value = otp.value.replace(/\D/g, "").slice(0, 6); });
+    on("acct-out2", async () => { await S.signOut(); mode = "login"; msg = ""; render(); });
+    // 비밀번호 찾기 / 메일 링크
+    on("fg-go", async e => {
+      keepEmail(); busy(e.currentTarget, "보내는 중…"); msg = "";
+      try { await S.resetPassword(draftEmail); okMsg = "재설정 메일을 보냈어요. 메일의 링크를 누르면 새 비밀번호를 정할 수 있어요."; }
+      catch (err) { setMsg(err); }
+      render();
+    });
+    on("lk-go", async e => {
+      keepEmail(); busy(e.currentTarget, "보내는 중…"); msg = "";
+      try { await S.sendCode(draftEmail); mode = "linksent"; }
+      catch (err) { setMsg(err); }
+      render();
+    });
+
+    // ---- 설정 카드 ----
     on("acct-sync", () => S.syncNow());
-    on("acct-pw", () => { mode = "newpw"; msg = ""; render(); const i = $("acct-newpw"); if (i) i.focus(); });
-    on("acct-skip", () => { mode = "login"; msg = ""; render(); });
-    on("acct-setpw", async e => {
-      busyBtn(e.currentTarget, "바꾸는 중…"); msg = "";
-      try { await S.setPassword($("acct-newpw").value); mode = "login"; toast("비밀번호를 바꿨어요. 다음부터 새 비밀번호로 로그인하세요."); }
-      catch (err) { msg = err.message; }
+    on("nick-edit", async () => {
+      const v = typeof uiPrompt === "function" ? await uiPrompt("새 닉네임 (2~12자)", st.nickname || "", { okText: "바꾸기" }) : prompt("새 닉네임", st.nickname || "");
+      if (v === null || v === undefined || v === false) return;
+      try { await S.setNickname(v); toast("닉네임을 바꿨어요."); } catch (err) { setMsg(err); }
+      render();
+    });
+    on("pw-save", async e => {
+      msg = "";
+      let pw;
+      try { pw = checkPwPair(); } catch (err) { setMsg(err); render(); return; }
+      busy(e.currentTarget, "바꾸는 중…");
+      try { await S.setPassword(pw); panel = ""; toast("비밀번호를 바꿨어요. 다음부터 새 비밀번호로 로그인하세요."); }
+      catch (err) { setMsg(err); }
+      render();
+    });
+    on("mfa-toggle", async () => {
+      msg = "";
+      if (st.mfaOn) { panel = "mfaoff"; render(); return; }
+      panel = "mfa"; enroll = null; render();
+      try { enroll = await S.mfaEnrollStart(); } catch (err) { setMsg(err && err.message && !/HTTP/.test(err.message) ? err : "2단계 인증을 준비하지 못했어요. 잠시 뒤 다시 시도해 주세요."); }
+      render(); const c = $("mfa-code"); if (c) c.focus();
+    });
+    on("mfa-finish", async e => {
+      busy(e.currentTarget, "확인 중…"); msg = "";
+      try { await S.mfaEnrollFinish(enroll.id, $("mfa-code").value); panel = ""; enroll = null; toast("2단계 인증을 켰어요. 다음 로그인부터 OTP 앱 코드가 필요해요.", 4000); }
+      catch (err) { setMsg(err); }
+      render();
+    });
+    on("mfa-off-go", async e => {
+      busy(e.currentTarget, "끄는 중…"); msg = "";
+      try { await S.mfaDisable(); panel = ""; toast("2단계 인증을 껐어요."); }
+      catch (err) { setMsg(err); }
+      render();
+    });
+    on("del-go", async e => {
+      if (($("del-confirm").value || "").trim() !== "탈퇴") { setMsg("확인란에 '탈퇴'라고 적어 주세요."); render(); return; }
+      busy(e.currentTarget, "탈퇴하는 중…"); msg = "";
+      try { await S.deleteAccount(); panel = ""; mode = "login"; toast("탈퇴했어요. 그동안 고마웠어요.", 3500); }
+      catch (err) { setMsg(err); }
       render();
     });
     on("acct-out", async () => {
       const ok = typeof uiConfirm === "function" ? await uiConfirm("로그아웃할까요? 이 기기의 일정은 그대로 남아요.", { okText: "로그아웃" }) : true;
       if (!ok) return;
       await S.signOut();
-      mode = "login"; msg = ""; okMsg = "";
+      mode = "login"; panel = ""; msg = ""; okMsg = "";
       render();
     });
   }
 
-  // 내 여행 화면 위: 로그인 안 했으면 한 줄 안내
-  function renderTripsBanner() {
-    const list = $("saved-trips-list");
-    if (!list || !list.parentElement) return;
-    let el = $("trips-login-banner");
-    const st = S.info();
-    let dismissed = false;
-    try { dismissed = localStorage.getItem("routy_login_banner_off") === "1"; } catch (e) {}
-    if (st.signedIn || dismissed || true) { if (el) el.remove(); return; }
-    if (!el) {
-      el = document.createElement("div");
-      el.id = "trips-login-banner";
-      el.className = "trips-login-banner";
-      el.innerHTML = `<span>로그인하면 다른 기기에서도 내 여행을 볼 수 있어요.</span>
-        <button type="button" class="btn btn-sm btn-primary" id="tlb-go">로그인</button>
-        <button type="button" class="tlb-x" id="tlb-x" aria-label="안내 닫기">✕</button>`;
-      list.parentElement.insertBefore(el, list);
-      el.querySelector("#tlb-go").addEventListener("click", () => { if (typeof switchTab === "function") switchTab("profile"); setTimeout(() => { const c = $("account-card"); if (c) c.scrollIntoView({ block: "start", behavior: "smooth" }); const i = $("acct-email"); if (i) i.focus(); }, 80); });
-      el.querySelector("#tlb-x").addEventListener("click", () => { try { localStorage.setItem("routy_login_banner_off", "1"); } catch (e) {} el.remove(); });
-    }
+  // '메일 다시 보내기' 남은 시간 표시
+  let tickTimer = null;
+  function tick() {
+    clearInterval(tickTimer);
+    tickTimer = setInterval(() => {
+      const b = $("su3-resend");
+      const wait = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+      if (!b || mode !== "su3") { clearInterval(tickTimer); return; }
+      b.disabled = !!wait;
+      b.textContent = wait ? `메일 다시 보내기 (${wait}초)` : "메일 다시 보내기";
+      if (!wait) clearInterval(tickTimer);
+    }, 1000);
   }
 
-  S.onChange(render);
+  S.onChange(() => {
+    // 입력 중인 칸이 있으면 다시 그리지 않음(동기화 상태 변경 때문에 입력이 지워지지 않게)
+    const a = document.activeElement;
+    if (a && a.tagName === "INPUT" && ($("auth-gate-card") || {}).contains && (($("auth-gate-card").contains(a)) || ($("account-card") && $("account-card").contains(a)))) return;
+    render();
+  });
   window.renderAccountCard = render;
   // 스크립트가 읽히자마자(화면 그리기 전) 로그인 화면부터 덮어 둠
-  if (!S.info().signedIn) { document.documentElement.classList.add("need-login"); gateEl(); }
+  if (!S.info().ready) { document.documentElement.classList.add("need-login"); gateEl(); }
   document.addEventListener("DOMContentLoaded", () => {
     const t = S.takeLinkType();
-    if (t === "recovery" && S.info().signedIn) mode = "newpw";
-    if (t === "signup" && S.info().signedIn) setTimeout(() => toast("메일 확인이 끝났어요. 로그인됐어요."), 600);
+    if (t === "recovery" && S.info().signedIn) { panel = "pw"; setTimeout(() => toast("새 비밀번호를 정해 주세요."), 400); }
+    if (t === "signup" && S.info().signedIn) fromSignup = true;
     render();
   });
 })();
