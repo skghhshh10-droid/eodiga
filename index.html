@@ -108,8 +108,8 @@
             </div>
             <p class="plan-mode-hint" id="plan-mode-hint"></p>
             <div class="ai-key-notice" id="ai-key-notice">
-              <strong>Gemini API 키가 아직 없어요</strong>
-              <span>설정에서 키를 등록하면 실제 AI가 일정을 짜 줍니다. 지금은 샘플 일정만 만들 수 있어요.</span>
+              <strong>로그인이 필요해요</strong>
+              <span>로그인하면 AI가 실제 장소로 일정을 짜 줘요. 지금은 샘플 일정만 만들 수 있어요.</span>
               <button type="button" class="btn btn-sm btn-primary" onclick="switchTab('profile')">설정으로 이동</button>
             </div>
 
@@ -461,71 +461,33 @@
           </div>
 
           <div class="settings-card">
-            <h3>AI 연결 <span class="ai-state" id="ai-state"></span></h3>
-            <p class="settings-desc">
-              로그인하면 AI 일정 짜기와 식당 추천이 바로 켜져요. 따로 키를 넣지 않아도 돼요.
-              (한 사람당 하루 AI 40회, 장소 검색 300회)
-            </p>
+            <h3>AI · 식당 추천 <span class="ai-state" id="ai-state"></span></h3>
+            <p class="settings-desc">로그인하면 따로 설정할 것 없이 AI 일정 짜기와 식당 추천을 바로 써요.</p>
+            <div class="usage-row" id="usage-row"></div>
             <div class="form-group">
-              <label for="setting-api-key">내 Gemini 키 (선택 · 넣으면 한도 없이 내 키로 써요)</label>
-              <div class="key-input-row">
-                <input type="password" id="setting-api-key" placeholder="AIza..." autocomplete="off" spellcheck="false">
-                <button type="button" class="btn btn-sm btn-secondary" id="btn-toggle-key-visibility">보기</button>
-              </div>
+              <label for="setting-model">AI 모델</label>
+              <select id="setting-model">
+                <option value="gemini-3.8-flash">기본 (꼼꼼하게)</option>
+                <option value="gemini-3.5-flash-lite">빠르게 (가볍게)</option>
+              </select>
             </div>
-            <details class="mini-details">
-              <summary>AI 모델 바꾸기</summary>
             <div class="form-group">
-              <label for="setting-model">모델</label>
-              <input type="text" id="setting-model" list="model-options" autocomplete="off" spellcheck="false">
-              <datalist id="model-options">
-                <option value="gemini-3.8-flash">
-                <option value="gemini-3.5-flash-lite">
-                <option value="gemini-4-argon">
-              </datalist>
-              <small class="settings-hint">기본값 gemini-3.8-flash. 빠르고 저렴하게 쓰려면 gemini-3.5-flash-lite.</small>
+              <label for="setting-places-sort">식당 고르는 기준</label>
+              <select id="setting-places-sort">
+                <option value="rating">별점 1위 (리뷰 30개 이상)</option>
+                <option value="count">리뷰 많은 순 1위</option>
+              </select>
+              <small class="settings-hint">일정을 만들면 식당·카페를 주변 Google 1위로 자동으로 바꾸고, 카드의 '주변 TOP 5'에서 다른 곳으로 바꿀 수 있어요.</small>
             </div>
-            </details>
             <div class="settings-actions">
               <button class="btn btn-sm btn-primary" id="btn-save-settings">저장</button>
-              <button class="btn btn-sm btn-secondary" id="btn-test-settings">연결 테스트</button>
             </div>
             <div class="settings-status" id="settings-status"></div>
           </div>
 
-          <details class="settings-card settings-adv">
-            <summary><h3>고급 설정</h3><small>지도·식당 검색 키</small></summary>
-            <p class="settings-desc">
-              <strong>국내 일정</strong>은 네이버 지도, <strong>해외 일정</strong>은 OpenFreeMap(무료·키 없음)으로 표시합니다.
-              불러오지 못하면 자동으로 다른 지도로 바뀌어요.
-            </p>
-            <div class="form-group">
-              <label for="setting-naver-key">네이버 지도 Client ID</label>
-              <input type="text" id="setting-naver-key" placeholder="네이버 클라우드 Maps → Application → 인증 정보" autocomplete="off" spellcheck="false">
-              <small class="settings-hint">비우면 국내 일정도 OpenFreeMap으로 표시돼요. Client Secret은 넣지 마세요.</small>
-            </div>
-            <div class="form-group">
-              <label for="setting-kakao-key">카카오 JavaScript 키 (선택)</label>
-              <input type="text" id="setting-kakao-key" placeholder="예: 1a2b3c..." autocomplete="off" spellcheck="false">
-            </div>
-            <div class="form-group">
-              <label for="setting-places-key">Google Places API 키 (식당 별점 TOP 5)</label>
-              <input type="text" id="setting-places-key" placeholder="AIza..." autocomplete="off" spellcheck="false">
-              <select id="setting-places-sort" style="margin-top:8px">
-                <option value="rating">일정 만들 때 별점 1위로 고르기 (리뷰 30개 이상)</option>
-                <option value="count">일정 만들 때 리뷰수 1위로 고르기</option>
-              </select>
-              <small class="settings-hint">일정을 만들면 식당·카페를 주변 Google 1위로 자동으로 바꾸고, 카드의 '주변 TOP 5'에서 다른 곳으로 바꿀 수 있어요. 웹사이트 제한을 건 키만 넣고, 하루 <span id="places-limit">40</span>회까지만 조회해요. <span id="places-usage"></span></small>
-            </div>
-            <div class="settings-actions">
-              <button class="btn btn-sm btn-primary" id="btn-save-kakao">저장</button>
-            </div>
-            <div class="settings-status" id="kakao-status"></div>
-          </details>
-
           <div class="settings-card">
             <h3>내 데이터</h3>
-            <p class="settings-desc">일정은 이 브라우저에 저장됩니다. 기기를 바꾸거나 브라우저 데이터를 지우기 전에 백업해 두세요.</p>
+            <p class="settings-desc">일정은 이 기기와 내 계정에 함께 저장돼서, 다른 기기에서 로그인해도 그대로 보여요. 따로 보관하고 싶으면 백업 파일을 받아 두세요.</p>
             <div class="settings-stats" id="settings-stats"></div>
             <div class="settings-actions">
               <button class="btn btn-sm btn-secondary" id="btn-export-data">백업 파일 받기</button>

@@ -7,7 +7,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const ORIGINS = ["https://skghhshh10-droid.github.io", "http://localhost:8765"];
-const MODEL_RE = /^gemini-[a-z0-9.\-]{1,40}$/;
+const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]; // 설정에서 고를 수 있는 모델만
 const PLACE_FIELDS = ["id", "displayName", "location", "rating", "userRatingCount", "primaryTypeDisplayName",
   "googleMapsUri", "businessStatus", "priceLevel", "shortFormattedAddress", "editorialSummary", "regularOpeningHours"];
 const MAX_BODY = 200_000; // 요청 크기 제한(글자 수)
@@ -49,7 +49,7 @@ Deno.serve(async (req) => {
     if (route === "gemini") {
       if (req.method !== "POST") return err(req, 405, "method", "POST만 돼요.");
       const model = url.searchParams.get("model") || "gemini-3.8-flash";
-      if (!MODEL_RE.test(model)) return err(req, 400, "model", "지원하지 않는 모델이에요.");
+      if (!MODELS.includes(model)) return err(req, 400, "model", "지원하지 않는 모델이에요.");
       const key = Deno.env.get("GEMINI_API_KEY");
       if (!key) return err(req, 503, "server_key_missing", "서버에 AI 키가 아직 없어요.");
       const body = await req.text();
