@@ -26,13 +26,13 @@
     planMode = mode === "pick" ? "pick" : "auto";
     document.querySelectorAll("#plan-mode [data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === planMode));
     const label = $("btn-generate-label");
-    if (label) label.textContent = planMode === "pick" ? "추천 후보 받기" : "AI 일정 생성하기";
+    if (label) label.textContent = planMode === "pick" ? "직접 짜기 시작" : "AI 일정 생성하기";
     document.querySelectorAll("[data-quick]").forEach(b => {
-      b.textContent = planMode === "pick" ? "나머지는 알아서, 바로 후보 받기" : "나머지는 알아서, 바로 만들기";
+      b.textContent = planMode === "pick" ? "나머지는 알아서, 바로 시작" : "나머지는 알아서, 바로 만들기";
     });
     const hint = $("plan-mode-hint");
     if (hint) hint.textContent = planMode === "pick"
-      ? "AI가 볼거리·맛집·카페 후보를 추천하면, 마음에 드는 곳만 담아서 내 일정을 만들어요."
+      ? "첫날 도착(예매)이나 시작점부터, 근처 추천을 보며 한 곳씩 차례로 직접 채워요."
       : "조건만 넣으면 AI가 동선·시간·식사까지 한 번에 짜 줘요.";
   }
   window.getPlanMode = () => planMode;
@@ -98,7 +98,9 @@
     return list.map((s, i) => Object.assign({ id: `sp-${Date.now().toString(36)}-${i}-${Math.random().toString(36).slice(2, 5)}` }, s));
   }
 
+  // '직접 일정짜기'(build.js)로 바뀜. 예전 '골라서 짜기' 후보판은 더 이상 열지 않음
   window.startPickPlanner = async function (input) {
+    if (window.startBuildPlanner) return window.startBuildPlanner(input);
     const overlay = $("planner-loading-overlay");
     const status = $("loading-status-text");
     const lm = $("loading-mascot");

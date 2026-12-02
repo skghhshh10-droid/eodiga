@@ -3084,7 +3084,7 @@ function formatMinutes(m) {
 
 
 
-const APP_VERSION = "v76";
+const APP_VERSION = "v77";
 
 // --- 목적지별 표지 색·그림 (사진 대신 저작권 걱정 없는 색과 이모지) ---
 const DEST_THEMES = [
@@ -5280,6 +5280,7 @@ function renderItineraryAll() {
   updateSaveButton();
   if (window.renderCandidateTrigger) window.renderCandidateTrigger();
   if (window.RoutyCollab) window.RoutyCollab.onTripOpen();
+  if (window.renderBuildPanel) window.renderBuildPanel();
 }
 
 function showItineraryView() {
