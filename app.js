@@ -344,6 +344,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Settings, place editing, delegated place buttons
   setupSettings();
+  setupPlannerSeg();
   setupPlaceEditModal();
   setupBudgetModal();
   setupPlaceActionDelegation();
@@ -459,6 +460,9 @@ function applyRoute() {
       if (state.activeTrip && !isActiveTripSaved()) showItineraryView();
       else if (loadDraft()) showItineraryView();
       else switchTab("trips");
+    } else if (h === "#/friends") {
+      switchTab("planner");
+      showPlannerPane("friends", true);
     } else if ((m = h.match(/^#\/(explore|recos|planner|trips|settings)$/))) {
       switchTab(m[1] === "settings" ? "profile" : m[1]);
     } else {
@@ -564,6 +568,7 @@ function switchTab(tabName) {
     renderSavedTrips();
   } else if (tabName === 'planner') {
     updateAiNotice();
+    showPlannerPane(plannerPane, true);
   } else if (tabName === 'explore') {
     const searchInput = document.getElementById("explore-search-input");
     if (searchInput) {
@@ -573,7 +578,7 @@ function switchTab(tabName) {
     renderTemplates();
   } else if (tabName === 'profile') {
     renderSettingsTab();
-    if (window.RoutyCollab) window.RoutyCollab.refreshFriends();
+
   } else if (tabName === 'recos') {
     renderRecosTab();
   }
@@ -809,6 +814,30 @@ function getPlaceLinks(place) {
 }
 
 // --- 설정 화면 ---
+// 플래너 안의 두 칸: 일정 만들기 / 친구·가족
+let plannerPane = "make";
+function showPlannerPane(name, fromRoute) {
+  plannerPane = name === "friends" ? "friends" : "make";
+  document.querySelectorAll(".planner-seg-btn").forEach(b => {
+    const on = b.dataset.pane === plannerPane;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  const main = document.getElementById("planner-main");
+  const fr = document.getElementById("planner-friends");
+  if (main) main.hidden = plannerPane !== "make";
+  if (fr) fr.hidden = plannerPane !== "friends";
+  if (plannerPane === "friends" && window.RoutyCollab) { window.RoutyCollab.refreshFriends(); window.RoutyCollab.renderSharedList(); }
+  if (!fromRoute && state.activeTab === "planner") {
+    const target = plannerPane === "friends" ? "#/friends" : "#/planner";
+    if (location.hash !== target) history.replaceState({ routy: true }, "", target);
+  }
+}
+window.showPlannerPane = showPlannerPane;
+function setupPlannerSeg() {
+  document.querySelectorAll(".planner-seg-btn").forEach(b => b.addEventListener("click", () => showPlannerPane(b.dataset.pane)));
+}
+
 function setupSettings() {
   const statusEl = document.getElementById("settings-status");
   document.getElementById("btn-save-settings").addEventListener("click", () => {
@@ -947,7 +976,7 @@ function updateAiNotice() {
 const MASCOT_TIPS = [
   ["지도에서 핀을 콕 누르면 그곳 코스가 나와요!", "happy"],
   ["식당은 제가 근처 별점 1위로 골라 둘게요 🍜", "wink"],
-  ["매운 거 못 드시면 AI 플래너 3단계에서 알려 주세요!", "happy"],
+  ["매운 거 못 드시면 플래너 3단계에서 알려 주세요!", "happy"],
   ["표를 예매했으면 시간만 넣어 주세요. 일정을 맞춰 드려요 🎫", "wink"],
   ["매달 1일엔 새 추천 코스가 도착해요 ✨", "wow"],
   ["일정 카드의 '길안내'를 누르면 네이버 지도로 바로 가요 🧭", "happy"]
@@ -3055,7 +3084,7 @@ function formatMinutes(m) {
 
 
 
-const APP_VERSION = "v75";
+const APP_VERSION = "v76";
 
 // --- 목적지별 표지 색·그림 (사진 대신 저작권 걱정 없는 색과 이모지) ---
 const DEST_THEMES = [
@@ -6267,7 +6296,7 @@ function renderSavedTrips() {
       <div class="empty-cute">
         ${window.mascotSvg("sleep", 120)}
         <p class="empty-title">아직 담아 둔 여행이 없어요</p>
-        <p class="empty-sub">홈에서 추천 코스를 고르거나, AI 플래너로 첫 여행을 만들어 봐요.</p>
+        <p class="empty-sub">홈에서 추천 코스를 고르거나, 플래너로 첫 여행을 만들어 봐요.</p>
         <div class="empty-actions">
           <button type="button" class="btn btn-primary" onclick="switchTab('planner')">✨ AI로 만들기</button>
           <button type="button" class="btn btn-secondary" onclick="switchTab('explore')">🗺 추천 보기</button>
