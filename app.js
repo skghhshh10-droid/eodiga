@@ -698,6 +698,7 @@ function saveToLocalStorage() {
   try {
     localStorage.setItem("routy_saved_trips", JSON.stringify(state.savedTrips));
     localStorage.setItem("routy_font_size_step", state.fontSizeStep.toString());
+    if (window.RoutySync) window.RoutySync.schedule(); // 로그인돼 있으면 클라우드에도
     if (typeof renderSidebarTrips === "function") renderSidebarTrips();
   } catch (e) {
     console.error("LocalStorage write error: ", e);
@@ -916,7 +917,8 @@ function setupSettings() {
       showToast("삭제할 일정이 없습니다.");
       return;
     }
-    if (!(await uiConfirm(`저장된 일정 ${state.savedTrips.length}개를 모두 삭제할까요? 되돌릴 수 없습니다.`, { okText: "모두 삭제", danger: true }))) return;
+    const cloud = window.RoutySync && window.RoutySync.info().signedIn ? " 로그인한 계정의 다른 기기에서도 지워져요." : "";
+    if (!(await uiConfirm(`저장된 일정 ${state.savedTrips.length}개를 모두 삭제할까요? 되돌릴 수 없습니다.${cloud}`, { okText: "모두 삭제", danger: true }))) return;
     state.savedTrips = [];
     saveToLocalStorage();
     renderSettingsTab();
@@ -3094,7 +3096,7 @@ function formatMinutes(m) {
 
 
 
-const APP_VERSION = "v67";
+const APP_VERSION = "v68";
 
 // --- 목적지별 표지 색·그림 (사진 대신 저작권 걱정 없는 색과 이모지) ---
 const DEST_THEMES = [

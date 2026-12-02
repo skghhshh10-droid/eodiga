@@ -739,3 +739,11 @@ html[data-theme="dark"] .recos-chip.on { background: var(--primary-solid); borde
 /* 하단 메뉴 5칸 */
 #bottom-nav .nav-label { white-space: nowrap; }
 @media (max-width: 380px) { #bottom-nav .nav-label { font-size: 11px; } }
+
+/* v68: 로그인 · 동기화 카드 */
+.account-card .acct-main { width: 100%; min-height: 48px; margin-top: 4px; }
+.account-card .acct-back { margin-top: 8px; }
+.account-card .acct-row { display: flex; gap: 8px; margin-top: 10px; }
+.account-card .acct-status { margin-top: 10px; font-size: 14px; color: var(--text-muted); }
+.account-card .acct-status.err { color: #C0392B; }
+html[data-theme="dark"] .account-card .acct-status.err { color: #FF8A80; }
