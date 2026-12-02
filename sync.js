@@ -36,6 +36,7 @@
       };
       ls.set(K_SESSION, session);
       status.justSignedIn = true;
+      status.linkType = p.get("type") || "";
     } else if (p.get("error_description")) {
       status.error = p.get("error_code") === "otp_expired" ? "로그인 링크가 만료됐어요. 다시 받아 주세요." : "로그인하지 못했어요. 다시 시도해 주세요.";
     }
@@ -256,6 +257,46 @@
       emit();
       await syncNow();
     },
+    // 이메일 + 비밀번호
+    async signUp(email, password) {
+      email = String(email || "").trim();
+      checkCreds(email, password);
+      const back = location.origin + location.pathname;
+      let s;
+      try {
+        s = await req(`/auth/v1/signup?redirect_to=${encodeURIComponent(back)}`, { method: "POST", auth: false, body: { email, password } });
+      } catch (e) { throw new Error(authMsg(e)); }
+      if (s && s.access_token) { saveSession(s); status.error = ""; emit(); await syncNow(); return { signedIn: true }; }
+      // 이미 가입된 메일이면 Supabase가 빈 사용자(identities 없음)를 돌려줌
+      const u = (s && (s.user || s)) || {};
+      if (Array.isArray(u.identities) && !u.identities.length) throw new Error("이미 가입된 이메일이에요. 로그인해 주세요.");
+      ls.set(K_PENDING_EMAIL, email);
+      return { signedIn: false, needConfirm: true };
+    },
+    async signIn(email, password) {
+      email = String(email || "").trim();
+      checkCreds(email, password);
+      try {
+        const s = await req("/auth/v1/token?grant_type=password", { method: "POST", auth: false, body: { email, password } });
+        saveSession(s);
+      } catch (e) { throw new Error(authMsg(e)); }
+      ls.del(K_PENDING_EMAIL);
+      status.error = ""; emit();
+      await syncNow();
+    },
+    async resetPassword(email) {
+      email = String(email || "").trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("이메일 주소를 먼저 넣어 주세요.");
+      const back = location.origin + location.pathname;
+      try { await req(`/auth/v1/recover?redirect_to=${encodeURIComponent(back)}`, { method: "POST", auth: false, body: { email } }); }
+      catch (e) { throw new Error(e.status === 429 ? "메일을 너무 자주 요청했어요. 잠시 뒤 다시 시도해 주세요." : "메일을 보내지 못했어요. 잠시 뒤 다시 시도해 주세요."); }
+    },
+    async setPassword(password) {
+      if (String(password || "").length < 6) throw new Error("비밀번호는 6자 이상으로 해 주세요.");
+      try { await req("/auth/v1/user", { method: "PUT", body: { password } }); }
+      catch (e) { throw new Error(authMsg(e)); }
+    },
+    takeLinkType() { const t = status.linkType || ""; status.linkType = ""; return t; },
     async signOut() {
       try { if (session) await req("/auth/v1/logout", { method: "POST" }); } catch (e) {}
       clearSession();
@@ -265,6 +306,23 @@
     _setSuppress(v) { suppress = v; }
   };
   window.RoutySync = api;
+
+  function checkCreds(email, password) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("이메일 주소를 확인해 주세요.");
+    if (String(password || "").length < 6) throw new Error("비밀번호는 6자 이상으로 해 주세요.");
+  }
+  function authMsg(e) {
+    const code = (e.data && (e.data.error_code || e.data.code)) || "";
+    const m = String(e.message || "");
+    if (code === "invalid_credentials" || /Invalid login credentials/i.test(m)) return "이메일이나 비밀번호가 맞지 않아요.";
+    if (code === "email_not_confirmed" || /not confirmed/i.test(m)) return "메일 확인이 아직이에요. 받은 메일의 링크를 누른 뒤 다시 로그인해 주세요.";
+    if (code === "user_already_exists" || /already registered/i.test(m)) return "이미 가입된 이메일이에요. 로그인해 주세요.";
+    if (code === "weak_password" || /password/i.test(m) && /weak|short|characters/i.test(m)) return "비밀번호가 너무 쉬워요. 더 길게 만들어 주세요.";
+    if (code === "same_password") return "지금 쓰는 비밀번호와 달라야 해요.";
+    if (e.status === 429 || code === "over_email_send_rate_limit") return "요청이 너무 많아요. 잠시 뒤 다시 시도해 주세요.";
+    if (navigator.onLine === false) return "인터넷에 연결되어 있지 않아요.";
+    return "잠시 문제가 생겼어요. 다시 시도해 주세요.";
+  }
 
   // 앱이 준비되면 한 번 맞추고, 다시 앱으로 돌아올 때·온라인이 될 때도 맞춤
   window.addEventListener("load", () => {
@@ -286,8 +344,9 @@
   const S = window.RoutySync;
   const $ = id => document.getElementById(id);
   const escHtml = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  let stage = "email"; // email → code
-  let msg = "";
+  let mode = "login";   // login | signup | link | sent | confirm | newpw
+  let msg = "", okMsg = "";
+  let draftEmail = "";
 
   function ago(ms) {
     if (!ms) return "아직 안 맞췄어요";
@@ -297,74 +356,164 @@
     const h = Math.round(m / 60);
     return h < 24 ? `${h}시간 전에 맞췄어요` : `${Math.round(h / 24)}일 전에 맞췄어요`;
   }
+  const toast = (t, ms) => { if (typeof showToast === "function") showToast(t, ms || 3000); };
+  const busyBtn = (b, label) => { if (b) { b.disabled = true; b.textContent = label; } };
+
+  function signedInHtml(st) {
+    if (mode === "newpw") return `
+      <h3>새 비밀번호 만들기</h3>
+      <p class="settings-desc"><b>${escHtml(st.email || "")}</b> 계정의 새 비밀번호를 정해 주세요.</p>
+      <div class="form-group"><label for="acct-newpw">새 비밀번호 (6자 이상)</label>
+        <input type="password" id="acct-newpw" autocomplete="new-password" minlength="6"></div>
+      <button type="button" class="btn btn-primary acct-main" id="acct-setpw">비밀번호 바꾸기</button>
+      <button type="button" class="btn btn-sm btn-secondary acct-back" id="acct-skip">나중에</button>
+      ${msg ? `<div class="acct-status err">${escHtml(msg)}</div>` : ""}`;
+    return `
+      <h3>로그인 · 동기화 <span class="ai-state ok">켜짐</span></h3>
+      <p class="settings-desc"><b>${escHtml(st.email || "로그인됨")}</b> 계정으로 내 여행을 맞추고 있어요. 휴대폰·아이패드 어디서든 같은 일정이 보여요.</p>
+      <div class="acct-status ${st.error ? "err" : ""}">${st.busy ? "맞추는 중…" : escHtml(st.error || ago(st.last))}</div>
+      <div class="acct-row">
+        <button type="button" class="btn btn-sm btn-secondary" id="acct-sync" ${st.busy ? "disabled" : ""}>지금 맞추기</button>
+        <button type="button" class="btn btn-sm btn-secondary" id="acct-pw">비밀번호 바꾸기</button>
+        <button type="button" class="btn btn-sm btn-secondary" id="acct-out">로그아웃</button>
+      </div>`;
+  }
+
+  function signedOutHtml(st) {
+    const email = escHtml(draftEmail || st.email || "");
+    const tabs = `
+      <div class="acct-tabs" role="tablist">
+        <button type="button" class="acct-tab ${mode === "login" ? "on" : ""}" data-mode="login">로그인</button>
+        <button type="button" class="acct-tab ${mode === "signup" ? "on" : ""}" data-mode="signup">회원가입</button>
+      </div>`;
+    const emailField = `<div class="form-group"><label for="acct-email">이메일</label>
+      <input type="email" id="acct-email" placeholder="you@example.com" autocomplete="email" inputmode="email" value="${email}"></div>`;
+    let body = "";
+    if (mode === "login" || mode === "signup") {
+      body = `${tabs}${emailField}
+        <div class="form-group"><label for="acct-pass">비밀번호${mode === "signup" ? " (6자 이상)" : ""}</label>
+          <input type="password" id="acct-pass" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" minlength="6"></div>
+        <button type="button" class="btn btn-primary acct-main" id="acct-go">${mode === "signup" ? "가입하기" : "로그인"}</button>
+        <div class="acct-links">
+          ${mode === "login" ? `<button type="button" class="acct-link" id="acct-forgot">비밀번호를 잊었어요</button>` : ""}
+          <button type="button" class="acct-link" id="acct-linkmode">비밀번호 없이 메일 링크로</button>
+        </div>`;
+    } else if (mode === "link") {
+      body = `${emailField}
+        <button type="button" class="btn btn-primary acct-main" id="acct-send">로그인 링크 받기</button>
+        <p class="settings-hint">메일의 링크를 누르면 이 사이트로 돌아오면서 로그인돼요. 홈 화면에 설치한 앱에서는 비밀번호 로그인을 쓰세요.</p>
+        <div class="acct-links"><button type="button" class="acct-link" data-mode="login">비밀번호로 로그인</button></div>`;
+    } else if (mode === "sent" || mode === "confirm") {
+      body = `<p class="settings-desc">${mode === "confirm"
+          ? `<b>${email}</b>로 가입 확인 메일을 보냈어요. 메일의 링크를 한 번 눌러 확인한 뒤, 여기서 로그인하면 돼요.`
+          : `<b>${email}</b>로 메일을 보냈어요. 메일의 링크를 눌러 주세요.`}</p>
+        <div class="acct-links"><button type="button" class="acct-link" data-mode="login">로그인 화면으로</button></div>`;
+    }
+    return `
+      <h3>로그인 · 동기화</h3>
+      <p class="settings-desc">로그인하면 내 여행이 계정에 저장돼서, 다른 기기에서도 같은 일정을 볼 수 있어요.</p>
+      ${body}
+      ${okMsg ? `<div class="acct-status ok">${escHtml(okMsg)}</div>` : ""}
+      ${msg || st.error ? `<div class="acct-status err">${escHtml(msg || st.error)}</div>` : ""}`;
+  }
 
   function render() {
     const box = $("account-card");
     if (!box) return;
     const st = S.info();
-    if (st.signedIn) {
-      box.innerHTML = `
-        <h3>로그인 · 동기화 <span class="ai-state ok">켜짐</span></h3>
-        <p class="settings-desc"><b>${escHtml(st.email || "로그인됨")}</b> 계정으로 내 여행을 맞추고 있어요. 휴대폰·아이패드 어디서든 같은 일정이 보여요.</p>
-        <div class="acct-status ${st.error ? "err" : ""}">${st.busy ? "맞추는 중…" : escHtml(st.error || ago(st.last))}</div>
-        <div class="acct-row">
-          <button type="button" class="btn btn-sm btn-secondary" id="acct-sync" ${st.busy ? "disabled" : ""}>지금 맞추기</button>
-          <button type="button" class="btn btn-sm btn-secondary" id="acct-out">로그아웃</button>
-        </div>`;
-      $("acct-sync").addEventListener("click", () => S.syncNow());
-      $("acct-out").addEventListener("click", async () => {
-        const ok = typeof uiConfirm === "function" ? await uiConfirm("로그아웃할까요? 이 기기의 일정은 그대로 남아요.", { okText: "로그아웃" }) : true;
-        if (!ok) return;
-        await S.signOut();
-        stage = "email"; msg = "";
-        render();
-      });
-      return;
+    if (!st.signedIn && mode === "newpw") mode = "login";
+    box.innerHTML = st.signedIn ? signedInHtml(st) : signedOutHtml(st);
+    bind(st);
+    renderTripsBanner();
+  }
+
+  function bind(st) {
+    const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+    const keepEmail = () => { const e = $("acct-email"); if (e) draftEmail = e.value.trim(); };
+    $("account-card").querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => {
+      keepEmail(); mode = b.dataset.mode; msg = ""; okMsg = ""; render();
+    }));
+    on("acct-linkmode", () => { keepEmail(); mode = "link"; msg = ""; okMsg = ""; render(); });
+    on("acct-go", async e => {
+      keepEmail();
+      const pw = $("acct-pass").value;
+      busyBtn(e.currentTarget, mode === "signup" ? "가입하는 중…" : "로그인 중…");
+      msg = ""; okMsg = "";
+      try {
+        if (mode === "signup") {
+          const r = await S.signUp(draftEmail, pw);
+          if (r.signedIn) toast("가입했어요. 내 여행을 이 계정에 맞췄어요.");
+          else mode = "confirm";
+        } else {
+          await S.signIn(draftEmail, pw);
+          toast("로그인했어요. 내 여행을 이 계정에 맞췄어요.");
+        }
+      } catch (err) { msg = err.message; }
+      render();
+    });
+    const pass = $("acct-pass");
+    if (pass) pass.addEventListener("keydown", e => { if (e.key === "Enter") $("acct-go").click(); });
+    on("acct-forgot", async e => {
+      keepEmail(); msg = ""; okMsg = "";
+      busyBtn(e.currentTarget, "보내는 중…");
+      try { await S.resetPassword(draftEmail); okMsg = "비밀번호 재설정 메일을 보냈어요. 메일의 링크를 누르면 새 비밀번호를 정할 수 있어요."; }
+      catch (err) { msg = err.message; }
+      render();
+    });
+    on("acct-send", async e => {
+      keepEmail(); msg = "";
+      busyBtn(e.currentTarget, "보내는 중…");
+      try { await S.sendCode(draftEmail); mode = "sent"; }
+      catch (err) { msg = err.message; }
+      render();
+    });
+    // 로그인 상태
+    on("acct-sync", () => S.syncNow());
+    on("acct-pw", () => { mode = "newpw"; msg = ""; render(); const i = $("acct-newpw"); if (i) i.focus(); });
+    on("acct-skip", () => { mode = "login"; msg = ""; render(); });
+    on("acct-setpw", async e => {
+      busyBtn(e.currentTarget, "바꾸는 중…"); msg = "";
+      try { await S.setPassword($("acct-newpw").value); mode = "login"; toast("비밀번호를 바꿨어요. 다음부터 새 비밀번호로 로그인하세요."); }
+      catch (err) { msg = err.message; }
+      render();
+    });
+    on("acct-out", async () => {
+      const ok = typeof uiConfirm === "function" ? await uiConfirm("로그아웃할까요? 이 기기의 일정은 그대로 남아요.", { okText: "로그아웃" }) : true;
+      if (!ok) return;
+      await S.signOut();
+      mode = "login"; msg = ""; okMsg = "";
+      render();
+    });
+  }
+
+  // 내 여행 화면 위: 로그인 안 했으면 한 줄 안내
+  function renderTripsBanner() {
+    const list = $("saved-trips-list");
+    if (!list || !list.parentElement) return;
+    let el = $("trips-login-banner");
+    const st = S.info();
+    let dismissed = false;
+    try { dismissed = localStorage.getItem("routy_login_banner_off") === "1"; } catch (e) {}
+    if (st.signedIn || dismissed) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "trips-login-banner";
+      el.className = "trips-login-banner";
+      el.innerHTML = `<span>로그인하면 다른 기기에서도 내 여행을 볼 수 있어요.</span>
+        <button type="button" class="btn btn-sm btn-primary" id="tlb-go">로그인</button>
+        <button type="button" class="tlb-x" id="tlb-x" aria-label="안내 닫기">✕</button>`;
+      list.parentElement.insertBefore(el, list);
+      el.querySelector("#tlb-go").addEventListener("click", () => { if (typeof switchTab === "function") switchTab("profile"); setTimeout(() => { const c = $("account-card"); if (c) c.scrollIntoView({ block: "start", behavior: "smooth" }); const i = $("acct-email"); if (i) i.focus(); }, 80); });
+      el.querySelector("#tlb-x").addEventListener("click", () => { try { localStorage.setItem("routy_login_banner_off", "1"); } catch (e) {} el.remove(); });
     }
-    box.innerHTML = `
-      <h3>로그인 · 동기화</h3>
-      <p class="settings-desc">로그인하면 내 여행이 계정에 저장돼서, 다른 기기에서도 같은 일정을 볼 수 있어요. 비밀번호 없이 이메일로 받은 코드로 들어와요.</p>
-      ${stage === "email" ? `
-        <div class="form-group">
-          <label for="acct-email">이메일</label>
-          <input type="email" id="acct-email" placeholder="you@example.com" autocomplete="email" inputmode="email" value="${escHtml(st.email)}">
-        </div>
-        <button type="button" class="btn btn-primary acct-main" id="acct-send">로그인 코드 받기</button>
-      ` : `
-        <p class="settings-hint"><b>${escHtml(st.email)}</b>로 메일을 보냈어요. 메일 속 숫자 코드를 넣거나, 메일의 링크를 눌러도 돼요.</p>
-        <div class="form-group">
-          <label for="acct-code">메일로 받은 코드</label>
-          <input type="text" id="acct-code" placeholder="숫자 코드" autocomplete="one-time-code" inputmode="numeric" maxlength="10">
-        </div>
-        <button type="button" class="btn btn-primary acct-main" id="acct-verify">로그인</button>
-        <button type="button" class="btn btn-sm btn-secondary acct-back" id="acct-back">이메일 다시 입력</button>
-      `}
-      ${msg || st.error ? `<div class="acct-status err">${escHtml(msg || st.error)}</div>` : ""}`;
-    const send = $("acct-send");
-    if (send) send.addEventListener("click", async () => {
-      send.disabled = true; send.textContent = "보내는 중…"; msg = "";
-      try { await S.sendCode($("acct-email").value); stage = "code"; }
-      catch (e) { msg = e.message; }
-      render();
-      const c = $("acct-code"); if (c) c.focus();
-    });
-    const ver = $("acct-verify");
-    if (ver) ver.addEventListener("click", async () => {
-      ver.disabled = true; ver.textContent = "확인 중…"; msg = "";
-      try { await S.verifyCode(null, $("acct-code").value); if (typeof showToast === "function") showToast("로그인했어요. 내 여행을 이 계정에 맞췄어요.", 3000); }
-      catch (e) { msg = e.message; }
-      render();
-    });
-    const code = $("acct-code");
-    if (code) code.addEventListener("keydown", e => { if (e.key === "Enter") $("acct-verify").click(); });
-    const back = $("acct-back");
-    if (back) back.addEventListener("click", () => { stage = "email"; msg = ""; render(); });
   }
 
   S.onChange(render);
   window.renderAccountCard = render;
   document.addEventListener("DOMContentLoaded", () => {
-    if (!S.info().signedIn && S.info().email && localStorage.getItem("routy_sb_email")) stage = "code";
+    const t = S.takeLinkType();
+    if (t === "recovery" && S.info().signedIn) mode = "newpw";
+    if (t === "signup" && S.info().signedIn) setTimeout(() => toast("메일 확인이 끝났어요. 로그인됐어요."), 600);
     render();
   });
 })();

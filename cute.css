@@ -747,3 +747,15 @@ html[data-theme="dark"] .recos-chip.on { background: var(--primary-solid); borde
 .account-card .acct-status { margin-top: 10px; font-size: 14px; color: var(--text-muted); }
 .account-card .acct-status.err { color: #C0392B; }
 html[data-theme="dark"] .account-card .acct-status.err { color: #FF8A80; }
+
+/* v69: 비밀번호 로그인 */
+.acct-tabs { display: flex; gap: 6px; padding: 4px; border-radius: 14px; background: var(--bg-color); margin: 4px 0 12px; }
+.acct-tab { flex: 1; min-height: 42px; border: none; border-radius: 10px; background: transparent; font-size: 15px; font-weight: 700; color: var(--text-muted); cursor: pointer; }
+.acct-tab.on { background: var(--card-bg); color: var(--text-color); box-shadow: var(--shadow-sm); }
+.acct-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; }
+.acct-link { border: none; background: none; padding: 6px 0; min-height: 36px; font-size: 14px; font-weight: 700; color: var(--primary-solid); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.account-card .acct-status.ok { color: var(--primary-solid); }
+.account-card .acct-row { flex-wrap: wrap; }
+.trips-login-banner { display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 14px; margin-bottom: 12px; border-radius: 16px; background: var(--card-bg); border: 1px solid var(--border-color); font-size: 14px; font-weight: 600; }
+.trips-login-banner span { flex: 1; }
+.trips-login-banner .tlb-x { border: none; background: none; color: var(--text-muted); font-size: 16px; width: 32px; height: 32px; cursor: pointer; }
