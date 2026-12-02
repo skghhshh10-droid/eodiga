@@ -40,6 +40,7 @@
       </div>
       <nav class="desktop-nav">
         <button class="desktop-nav-item active" data-tab="explore"><i data-icon="compass"></i><span>홈</span></button>
+        <button class="desktop-nav-item" data-tab="recos"><i data-icon="flag"></i><span>추천 코스</span></button>
         <button class="desktop-nav-item" data-tab="planner"><i data-icon="sparkles"></i><span>AI 플래너</span></button>
         <button class="desktop-nav-item" data-tab="trips"><i data-icon="calendar"></i><span>내 여행</span></button>
         <button class="desktop-nav-item" data-tab="profile"><i data-icon="sliders"></i><span>설정</span></button>
@@ -408,6 +409,22 @@
         </div>
       </section>
 
+      <!-- SCREEN: 추천 코스 (지난 추천 전체, 분류별) -->
+      <section id="screen-recos" class="app-screen">
+        <header class="app-header">
+          <h2>추천 코스</h2>
+        </header>
+        <div class="screen-content scrollable">
+          <p class="recos-intro">매달 나왔던 추천 코스를 모아 뒀어요. 이번 달 추천은 홈에 있어요.</p>
+          <div class="search-pill-box recos-search">
+            <span class="search-icon"><i data-icon="search" data-size="18"></i></span>
+            <input type="text" id="recos-search-input" placeholder="여행지나 키워드로 찾기" autocomplete="off">
+          </div>
+          <div class="recos-filter" id="recos-filter" role="tablist"></div>
+          <div id="recos-list"></div>
+        </div>
+      </section>
+
       <!-- SCREEN: Saved Trips -->
       <section id="screen-trips" class="app-screen">
         <header class="app-header">
@@ -529,6 +546,10 @@
         <button class="nav-item active" data-tab="explore">
           <span class="nav-icon"><i data-icon="compass" data-size="24"></i></span>
           <span class="nav-label">홈</span>
+        </button>
+        <button class="nav-item" data-tab="recos">
+          <span class="nav-icon"><i data-icon="flag" data-size="24"></i></span>
+          <span class="nav-label">추천 코스</span>
         </button>
         <button class="nav-item" data-tab="planner">
           <span class="nav-icon"><i data-icon="sparkles" data-size="24"></i></span>

@@ -712,3 +712,30 @@ html[data-theme="dark"] .rm-route { stroke: var(--primary-solid); }
 .route-map .rm-pin .dm-pin-emoji { width: 36px; height: 36px; font-size: 19px; }
 .rm-travel { margin-top: 8px; font-size: 14px; font-weight: 800; color: var(--primary-solid); }
 .route-map .dm-land.far { stroke: none !important; }
+
+/* =========================================================
+   v67: 추천 코스 탭
+   ========================================================= */
+.recos-intro { margin: 4px 2px 12px; font-size: 14px; color: var(--text-muted); }
+.recos-search { margin-bottom: 12px; border: 1px solid var(--border-color) !important; }
+.recos-filter { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 6px; margin-bottom: 4px; }
+.recos-filter::-webkit-scrollbar { display: none; }
+.recos-chip {
+  flex: 0 0 auto; min-height: 38px; padding: 0 14px; border-radius: 999px; font-size: 15px; font-weight: 700;
+  border: 1px solid var(--border-color); background: var(--card-bg); color: var(--text-color); cursor: pointer;
+}
+.recos-chip small { font-size: 12px; color: var(--text-muted); margin-left: 2px; }
+.recos-chip.on { background: var(--brand-deep, #0D4F5C); border-color: var(--brand-deep, #0D4F5C); color: #fff; }
+.recos-chip.on small { color: rgba(255, 255, 255, 0.75); }
+html[data-theme="dark"] .recos-chip.on { background: var(--primary-solid); border-color: var(--primary-solid); color: #0E1A1F; }
+#recos-list .past-month { margin: 18px 2px 10px; font-size: 17px; }
+#recos-list .past-month small { font-size: 13px; color: var(--text-muted); font-weight: 600; margin-left: 4px; }
+#recos-list .past-month:first-child { margin-top: 8px; }
+.recos-grid { margin-bottom: 6px; }
+.recos-more {
+  display: block; width: 100%; margin: 4px 0 8px; min-height: 48px; border-radius: 14px; cursor: pointer;
+  border: 1px dashed var(--border-color); background: transparent; color: var(--primary-solid); font-size: 15px; font-weight: 800;
+}
+/* 하단 메뉴 5칸 */
+#bottom-nav .nav-label { white-space: nowrap; }
+@media (max-width: 380px) { #bottom-nav .nav-label { font-size: 11px; } }
