@@ -967,3 +967,5 @@ html[data-theme="dark"] .bp-cat.on { background: var(--primary-solid); border-co
 #screen-itinerary.building #btn-toggle-add-place,
 #screen-itinerary.building #btn-add-from-candidates,
 #screen-itinerary.building .ai-refine-box { display: none !important; }
+/* v78: 장소 바꾸기 */
+#screen-itinerary.trip-readonly [data-action="swap"] { display: none !important; }
