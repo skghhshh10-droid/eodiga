@@ -40,7 +40,7 @@
     } else if (p.get("error_description")) {
       status.error = p.get("error_code") === "otp_expired" ? "로그인 링크가 만료됐어요. 다시 받아 주세요." : "로그인하지 못했어요. 다시 시도해 주세요.";
     }
-    history.replaceState(null, "", location.pathname + location.search + "#/settings");
+    history.replaceState(null, "", location.pathname + location.search + (p.get("type") === "recovery" ? "#/settings" : ""));
   })();
 
   async function req(path, { method = "GET", body, auth = true, headers = {} } = {}) {
@@ -410,27 +410,64 @@
         <div class="acct-links"><button type="button" class="acct-link" data-mode="login">로그인 화면으로</button></div>`;
     }
     return `
-      <h3>로그인 · 동기화</h3>
-      <p class="settings-desc">로그인하면 내 여행이 계정에 저장돼서, 다른 기기에서도 같은 일정을 볼 수 있어요.</p>
       ${body}
       ${okMsg ? `<div class="acct-status ok">${escHtml(okMsg)}</div>` : ""}
       ${msg || st.error ? `<div class="acct-status err">${escHtml(msg || st.error)}</div>` : ""}`;
   }
 
+  // 로그인 전에는 앱 위를 덮는 첫 화면(로그인 필수)
+  function gateEl() {
+    let g = $("auth-gate");
+    if (!g) {
+      g = document.createElement("div");
+      g.id = "auth-gate";
+      g.className = "auth-gate";
+      g.setAttribute("role", "dialog");
+      g.setAttribute("aria-modal", "true");
+      g.setAttribute("aria-label", "어디가 로그인");
+      g.innerHTML = `
+        <div class="ag-inner">
+          <div class="ag-brand">
+            <img src="icon.svg" alt="" width="64" height="64">
+            <h1>어디가</h1>
+            <p>떠날 곳만 고르면, 일정은 같이 짜요</p>
+          </div>
+          <div class="ag-card settings-card account-card" id="auth-gate-card"></div>
+          <p class="ag-foot">로그인하면 내 여행이 계정에 저장돼서 휴대폰·아이패드 어디서든 이어서 볼 수 있어요.</p>
+        </div>`;
+      document.body.appendChild(g);
+    }
+    return g;
+  }
+
   function render() {
-    const box = $("account-card");
-    if (!box) return;
     const st = S.info();
     if (!st.signedIn && mode === "newpw") mode = "login";
-    box.innerHTML = st.signedIn ? signedInHtml(st) : signedOutHtml(st);
-    bind(st);
+    const card = $("account-card");
+    const gate = gateEl();
+    let box;
+    if (st.signedIn) {
+      gate.hidden = true;
+      document.documentElement.classList.remove("need-login");
+      const gc = $("auth-gate-card"); if (gc) gc.innerHTML = "";
+      box = card;
+      if (!box) return;
+      box.innerHTML = signedInHtml(st);
+    } else {
+      gate.hidden = false;
+      document.documentElement.classList.add("need-login");
+      if (card) card.innerHTML = "";
+      box = $("auth-gate-card");
+      box.innerHTML = signedOutHtml(st);
+    }
+    bind(st, box);
     renderTripsBanner();
   }
 
-  function bind(st) {
+  function bind(st, root) {
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
     const keepEmail = () => { const e = $("acct-email"); if (e) draftEmail = e.value.trim(); };
-    $("account-card").querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => {
+    root.querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => {
       keepEmail(); mode = b.dataset.mode; msg = ""; okMsg = ""; render();
     }));
     on("acct-linkmode", () => { keepEmail(); mode = "link"; msg = ""; okMsg = ""; render(); });
@@ -494,7 +531,7 @@
     const st = S.info();
     let dismissed = false;
     try { dismissed = localStorage.getItem("routy_login_banner_off") === "1"; } catch (e) {}
-    if (st.signedIn || dismissed) { if (el) el.remove(); return; }
+    if (st.signedIn || dismissed || true) { if (el) el.remove(); return; }
     if (!el) {
       el = document.createElement("div");
       el.id = "trips-login-banner";
@@ -510,6 +547,8 @@
 
   S.onChange(render);
   window.renderAccountCard = render;
+  // 스크립트가 읽히자마자(화면 그리기 전) 로그인 화면부터 덮어 둠
+  if (!S.info().signedIn) { document.documentElement.classList.add("need-login"); gateEl(); }
   document.addEventListener("DOMContentLoaded", () => {
     const t = S.takeLinkType();
     if (t === "recovery" && S.info().signedIn) mode = "newpw";

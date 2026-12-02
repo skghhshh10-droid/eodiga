@@ -759,3 +759,22 @@ html[data-theme="dark"] .account-card .acct-status.err { color: #FF8A80; }
 .trips-login-banner { display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 14px; margin-bottom: 12px; border-radius: 16px; background: var(--card-bg); border: 1px solid var(--border-color); font-size: 14px; font-weight: 600; }
 .trips-login-banner span { flex: 1; }
 .trips-login-banner .tlb-x { border: none; background: none; color: var(--text-muted); font-size: 16px; width: 32px; height: 32px; cursor: pointer; }
+
+/* v70: 첫 접속 로그인 화면 */
+.auth-gate {
+  position: fixed; inset: 0; z-index: 10000; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  background: var(--bg-color); display: flex; justify-content: center;
+  padding: calc(env(safe-area-inset-top, 0px) + 40px) 20px calc(env(safe-area-inset-bottom, 0px) + 32px);
+}
+.auth-gate[hidden] { display: none; }
+html.need-login body { overflow: hidden; }
+html.need-login #bottom-nav { visibility: hidden; }
+.ag-inner { width: 100%; max-width: 420px; margin: auto 0; }
+.ag-brand { text-align: center; margin-bottom: 22px; }
+.ag-brand img { width: 64px; height: 64px; border-radius: 18px; }
+.ag-brand h1 { font-family: "Jua", var(--font-family, sans-serif); font-size: 34px; margin: 10px 0 4px; color: var(--brand-deep, #0D4F5C); font-weight: 400; }
+html[data-theme="dark"] .ag-brand h1 { color: var(--primary-solid); }
+.ag-brand p { margin: 0; font-size: 15px; color: var(--text-muted); }
+.ag-card { margin: 0 !important; padding: 18px !important; }
+.ag-card .acct-tabs { margin-top: 0; }
+.ag-foot { margin: 16px 6px 0; text-align: center; font-size: 13px; line-height: 1.5; color: var(--text-muted); }
