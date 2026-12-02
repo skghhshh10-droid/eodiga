@@ -322,7 +322,8 @@
             <button class="icon-btn" id="btn-trip-menu" aria-label="더보기"><i data-icon="more" data-size="22"></i></button>
           </div>
           <div class="trip-menu" id="trip-menu" role="menu">
-            <button role="menuitem" data-menu="share"><i data-icon="share" data-size="18"></i>공유 링크</button>
+            <button role="menuitem" data-menu="collab"><i data-icon="users" data-size="18"></i>같이 짜기 (친구·가족)</button>
+            <button role="menuitem" data-menu="share"><i data-icon="share" data-size="18"></i>공유 링크 (보기용)</button>
             <button role="menuitem" data-menu="calendar"><i data-icon="calendar" data-size="18"></i>캘린더에 추가</button>
             <button role="menuitem" data-menu="checklist"><i data-icon="check" data-size="18"></i>준비물 체크리스트</button>
             <button role="menuitem" data-menu="print"><i data-icon="printer" data-size="18"></i>인쇄 / PDF</button>
@@ -444,6 +445,7 @@
         </header>
         <div class="screen-content scrollable">
           <div class="settings-card account-card" id="account-card"></div>
+          <div class="settings-card friends-card" id="friends-card" hidden></div>
 
           <div class="settings-card settings-me">
             <h3>나</h3>
@@ -845,6 +847,7 @@
   <script src="mascot.js"></script>
   <script src="ai.js"></script>
   <script src="sync.js"></script>
+  <script src="collab.js"></script>
   <script src="app.js"></script>
   <script src="picker.js"></script>
 </body>
