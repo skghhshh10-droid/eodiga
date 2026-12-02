@@ -2698,6 +2698,7 @@ function setupPlaceActionDelegation() {
       const from = state.activeTrip.places.find(p => p.id === btn.getAttribute("data-from"));
       if (from) openNaverRoute(from, place);
     }
+    else if (action === "swap") { if (window.openSwapSheet) window.openSwapSheet(id); }
     else if (action === "top5") toggleTopPanel(id, btn);
     else if (action === "topsort") setTopSort(btn.getAttribute("data-sort"));
     else if (action === "toppick") pickTopPlace(id, btn.getAttribute("data-pid"));
@@ -3084,7 +3085,7 @@ function formatMinutes(m) {
 
 
 
-const APP_VERSION = "v77";
+const APP_VERSION = "v78";
 
 // --- 목적지별 표지 색·그림 (사진 대신 저작권 걱정 없는 색과 이모지) ---
 const DEST_THEMES = [
@@ -5698,8 +5699,10 @@ function renderTimeline() {
       let contextChip = "";
       if (place.category === "hotel") contextChip = `<button class="chip-btn chip-stay ${expandedStays.has(place.id) ? "on" : ""}" data-action="stays" data-id="${id}">${window.icon("wallet", 16)}${expandedStays.has(place.id) ? "접기" : "최저가 숙소"}</button>`;
       else if (isAirportFlight) contextChip = `<button class="chip-btn chip-flight ${expandedFlights.has(place.id) ? "on" : ""}" data-action="flights" data-id="${id}">${window.icon("flight", 16)}${expandedFlights.has(place.id) ? "접기" : "항공권 찾기"}</button>`;
-      else contextChip = topChipHtml(place) || altChipHtml(place);
-      const altInMore = contextChip && topChipHtml(place) ? altChipHtml(place) : "";
+      else contextChip = topChipHtml(place) || (window.swapChipHtml ? window.swapChipHtml(place) : "") || altChipHtml(place);
+      // 식당·카페(TOP 5)와 숙소는 '다른 곳으로'를 더보기에, 그 밖의 후보 목록도 더보기에
+      const swapInMore = (topChipHtml(place) || place.category === "hotel") && window.swapChipHtml ? window.swapChipHtml(place, true) : "";
+      const altInMore = contextChip && contextChip !== altChipHtml(place) ? altChipHtml(place) : "";
       const moreOpen = expandedMore.has(place.id);
       card.innerHTML = `
         <div class="tl-time"><b>${tStart}</b>${tEnd ? `<span>${tEnd}</span>` : ""}</div>
@@ -5729,6 +5732,7 @@ function renderTimeline() {
             <button class="chip-btn" data-action="map" data-id="${id}">${window.icon("map", 16)}지도</button>
             ${isTransit ? "" : `<button class="chip-btn" data-action="search" data-id="${id}">${window.icon("search", 16)}${searchLabel}</button>`}
             <button class="chip-btn" data-action="edit" data-id="${id}">${window.icon("pencil", 16)}편집</button>
+            ${swapInMore}
             ${altInMore}
             ${place.intercity ? "" : `<button class="chip-btn chip-remove" data-action="remove" data-id="${id}">${window.icon("trash", 16)}빼기</button>`}
           </div>` : ""}
