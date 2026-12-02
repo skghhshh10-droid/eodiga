@@ -920,3 +920,5 @@ html[data-theme="dark"] .rel-chip.family { background: rgba(232,140,80,.18); col
 #screen-itinerary.trip-readonly [data-menu="delete-day"],
 #screen-itinerary.trip-readonly [data-menu="edit"],
 #screen-itinerary.trip-readonly [data-menu="top1"] { display: none !important; }
+.usage-row { display: flex; gap: 14px; flex-wrap: wrap; margin: 2px 0 12px; font-size: 14px; color: var(--text-muted); }
+.usage-row b { color: var(--text-color); }

@@ -62,7 +62,7 @@
   // Gemini 키가 없을 때: Google Places 검색으로 실제 인기 장소를 후보로
   async function placesFallback(input, cats) {
     const c = destCoords(input.destination);
-    if (!c) throw new Error("이 여행지는 위치를 몰라서 후보를 못 찾았어요. 설정에서 Gemini 키를 넣으면 AI가 추천해 줘요.");
+    if (!c) throw new Error("이 여행지는 위치를 몰라서 후보를 못 찾았어요. 잠시 뒤 다시 시도해 주세요.");
     const Q = {
       sightseeing: [`${input.destination} 관광 명소`, { includedType: "tourist_attraction", radius: 15000 }],
       restaurant: [`${input.destination} 맛집`, { radius: 8000 }],
@@ -82,7 +82,7 @@
         googlePlaceId: it.id
       }));
     }
-    if (!out.length) throw new Error("후보를 찾지 못했어요. 설정에서 Gemini 키를 넣으면 AI가 추천해 줘요.");
+    if (!out.length) throw new Error("후보를 찾지 못했어요. 잠시 뒤 다시 시도해 주세요.");
     return out;
   }
 

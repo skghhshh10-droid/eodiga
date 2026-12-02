@@ -23,7 +23,6 @@
   };
 
   // Google 키는 앱에 넣지 않음: 로그인한 사용자는 Supabase 'google' 함수가 서버의 키로 대신 부름.
-  // (설정 '고급'에 본인 키를 넣으면 그 키로 직접 부름)
   const S = () => window.RoutySync;
   const serverOn = () => { try { return !!(S() && S().info().ready); } catch (e) { return false; } };
   const fnUrl = path => `${S().url}/functions/v1/google/${path}`;
@@ -44,28 +43,36 @@
   const PLACES_USAGE_KEY = "routy_places_usage";
 
   // ---------- 설정 ----------
-  function getSettings() {
+  // API 키는 앱에 두지 않음(서버 함수가 대신 호출). 예전에 기기에 저장해 둔 키는 한 번 지움
+  const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
+  (function dropStoredKeys() {
     try {
       const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
-      return {
-        apiKey: s.apiKey || "",
-        model: s.model || DEFAULT_MODEL,
-        kakaoKey: s.kakaoKey || "",
-        naverKey: s.naverKey === undefined ? DEFAULT_NAVER_KEY : s.naverKey,
-        placesKey: s.placesKey || "",
-        placesSort: s.placesSort === "count" ? "count" : "rating",
-        noSpicy: !!s.noSpicy,
-        avoidFoods: s.avoidFoods ? String(s.avoidFoods).slice(0, 100) : ""
-      };
-    } catch (e) {
-      return { apiKey: "", model: DEFAULT_MODEL, kakaoKey: "", naverKey: DEFAULT_NAVER_KEY, placesKey: "", placesSort: "rating", noSpicy: false, avoidFoods: "" };
-    }
+      if (["apiKey", "placesKey", "kakaoKey", "naverKey"].some(k => k in s)) {
+        ["apiKey", "placesKey", "kakaoKey", "naverKey"].forEach(k => delete s[k]);
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+      }
+    } catch (e) {}
+  })();
+
+  function getSettings() {
+    let s = {};
+    try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"); } catch (e) {}
+    return {
+      apiKey: "", placesKey: "", kakaoKey: "",
+      naverKey: DEFAULT_NAVER_KEY, // 지도 표시용 공개 Client ID(사이트 주소로 제한됨)
+      model: MODELS.includes(s.model) ? s.model : DEFAULT_MODEL,
+      placesSort: s.placesSort === "count" ? "count" : "rating",
+      noSpicy: !!s.noSpicy,
+      avoidFoods: s.avoidFoods ? String(s.avoidFoods).slice(0, 100) : ""
+    };
   }
 
   function saveSettings(partial) {
     const next = Object.assign(getSettings(), partial);
+    ["apiKey", "placesKey", "kakaoKey", "naverKey"].forEach(k => delete next[k]);
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-    return next;
+    return getSettings();
   }
 
   function hasApiKey() {
@@ -280,8 +287,8 @@
   const TOTAL_TIMEOUT_MS = T.total || 240000; // 최대 4분
 
   function geminiError(status, msg, model) {
-    if (status === 400 && /api key/i.test(msg)) return new Error("API 키가 올바르지 않습니다. 설정에서 확인해 주세요.");
-    if (status === 403) return new Error("API 키 권한이 없습니다. (키 제한 설정 확인)");
+    if (status === 400 && /api key/i.test(msg)) return new Error("AI 서버 설정에 문제가 있어요. 운영자에게 알려 주세요.");
+    if (status === 403) return new Error("AI 서버 설정에 문제가 있어요. 운영자에게 알려 주세요.");
     if (status === 404) return new Error(`모델 "${model}"을 찾을 수 없습니다. 설정에서 모델명을 확인해 주세요.`);
     if (status === 429) return new Error("API 사용 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.");
     if (status === 503) return new Error("Gemini 서버가 혼잡합니다. 잠시 후 다시 시도해 주세요.");
@@ -547,7 +554,7 @@
     if (!res.ok) {
       let msg = "";
       try { msg = ((await res.json()).error || {}).message || ""; } catch (e) {}
-      if (res.status === 403) throw new Error("Google Places 키가 거부됐어요. 키의 웹사이트 제한과 'Places API (New)' 사용 설정을 확인해 주세요.");
+      if (res.status === 403) throw new Error("장소 검색 서버 설정에 문제가 있어요. 운영자에게 알려 주세요.");
       if (res.status === 429) throw new Error("Google Places 하루 할당량을 다 썼어요. 내일 다시 시도해 주세요.");
       throw new Error(`Google Places 오류 (${res.status})${msg ? ": " + msg : ""}`);
     }

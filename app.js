@@ -810,64 +810,17 @@ function getPlaceLinks(place) {
 
 // --- 설정 화면 ---
 function setupSettings() {
-  const keyInput = document.getElementById("setting-api-key");
-  const modelInput = document.getElementById("setting-model");
   const statusEl = document.getElementById("settings-status");
-
-  document.getElementById("btn-toggle-key-visibility").addEventListener("click", (e) => {
-    const show = keyInput.type === "password";
-    keyInput.type = show ? "text" : "password";
-    e.target.textContent = show ? "숨기기" : "보기";
-  });
-
-  const save = () => {
-    window.RoutyAI.saveSettings({
-      apiKey: keyInput.value.trim(),
-      model: modelInput.value.trim() || window.RoutyAI.DEFAULT_MODEL
-    });
-    updateAiNotice();
-  };
-
-  const kakaoInput = document.getElementById("setting-kakao-key");
-  const kakaoStatus = document.getElementById("kakao-status");
-  const naverInput = document.getElementById("setting-naver-key");
-  document.getElementById("btn-save-kakao").addEventListener("click", () => {
-    const naverKey = naverInput.value.trim();
-    const kakaoKey = kakaoInput.value.trim();
-    const placesKey = document.getElementById("setting-places-key").value.trim();
-    const placesSort = document.getElementById("setting-places-sort").value;
-    window.RoutyAI.saveSettings({ naverKey, kakaoKey, placesKey, placesSort });
-    const home = document.getElementById("setting-origin").value.trim();
-    try { localStorage.setItem("routy_origin", home || DEFAULT_ORIGIN); } catch (e) {}
-    renderTemplates();
-    topCache.clear();
-    failedEngines.delete("naver");
-    failedEngines.delete("kakao");
-    kakaoStatus.className = "settings-status ok";
-    kakaoStatus.textContent = naverKey ? "저장했습니다. 국내 일정은 네이버 지도로 표시돼요."
-      : kakaoKey ? "저장했습니다. 국내 일정은 카카오맵으로 표시돼요."
-      : "저장했습니다. 모든 일정이 OpenFreeMap으로 표시돼요.";
-  });
-
   document.getElementById("btn-save-settings").addEventListener("click", () => {
-    save();
-    statusEl.textContent = keyInput.value.trim() ? "✅ 저장했습니다." : "API 키를 지웠습니다. 샘플 일정만 생성됩니다.";
+    window.RoutyAI.saveSettings({
+      model: document.getElementById("setting-model").value || window.RoutyAI.DEFAULT_MODEL,
+      placesSort: document.getElementById("setting-places-sort").value
+    });
+    topCache.clear();
+    statusEl.textContent = "저장했어요.";
     statusEl.className = "settings-status ok";
+    updateAiNotice();
     renderSettingsExtras();
-  });
-
-  document.getElementById("btn-test-settings").addEventListener("click", async () => {
-    save();
-    statusEl.textContent = "⏳ 연결 확인 중...";
-    statusEl.className = "settings-status";
-    try {
-      await window.RoutyAI.testApiKey();
-      statusEl.textContent = "✅ 연결 성공! 이제 AI 플래너를 사용할 수 있어요.";
-      statusEl.className = "settings-status ok";
-    } catch (e) {
-      statusEl.textContent = `❌ ${e.message}`;
-      statusEl.className = "settings-status error";
-    }
   });
 
   // 백업 / 복원
@@ -929,24 +882,26 @@ function setupSettings() {
   });
 }
 
+// 오늘 쓴 양(서버 기준)
+async function renderUsageRow() {
+  const el = document.getElementById("usage-row");
+  if (!el) return;
+  if (!(window.RoutySync && window.RoutySync.info().ready)) { el.textContent = ""; return; }
+  try {
+    const u = await window.RoutySync.rest("/rest/v1/rpc/my_api_usage", { method: "POST", body: {} });
+    el.innerHTML = `<span>오늘 AI <b>${u.gemini}</b>/${u.gemini_limit}회</span><span>장소 검색 <b>${u.places}</b>/${u.places_limit}회</span>`;
+  } catch (e) { el.textContent = ""; }
+}
+
 function renderSettingsTab() {
   renderSettingsExtras();
   const s = window.RoutyAI.getSettings();
-  document.getElementById("setting-api-key").value = s.apiKey;
   document.getElementById("setting-model").value = s.model;
-  document.getElementById("setting-kakao-key").value = s.kakaoKey || "";
-  document.getElementById("setting-naver-key").value = s.naverKey || "";
-  document.getElementById("setting-places-key").value = s.placesKey || "";
   const ver = document.getElementById("app-version");
   if (ver) ver.textContent = APP_VERSION;
   document.getElementById("setting-places-sort").value = s.placesSort || "rating";
   try { document.getElementById("setting-origin").value = localStorage.getItem("routy_origin") || DEFAULT_ORIGIN; } catch (e) {}
-  document.getElementById("places-limit").textContent = window.RoutyAI.PLACES_DAILY_LIMIT;
-  document.getElementById("places-usage").textContent = window.RoutyAI.hasPlacesKey() ? `(오늘 ${window.RoutyAI.placesUsage().n}회 사용)` : "";
-  const statusEl = document.getElementById("settings-status");
-  if (statusEl && !statusEl.textContent) {
-    statusEl.textContent = s.apiKey ? "API 키가 등록되어 있습니다." : "";
-  }
+  renderUsageRow();
   const stats = document.getElementById("settings-stats");
   if (stats) {
     const placeCount = state.savedTrips.reduce((n, t) => n + (t.places || []).length, 0);
@@ -959,7 +914,7 @@ function renderSettingsExtras() {
   if (ai) {
     const ok = window.RoutyAI.hasApiKey();
     ai.className = "ai-state " + (ok ? "ok" : "no");
-    ai.textContent = !ok ? "로그인 필요" : window.RoutyAI.usingServerAI() ? "연결됨" : "내 키 사용 중";
+    ai.textContent = ok ? "사용 중" : "로그인 필요";
   }
   const th = document.getElementById("set-theme-state");
   if (th) th.textContent = document.documentElement.getAttribute("data-theme") === "dark" ? "켜짐" : "꺼짐";
@@ -1995,7 +1950,7 @@ async function runGeneration(input) {
       await sleep(900);
       trip = Object.assign(base, {
         title: `[샘플] ${input.destination} ${input.days}일 여행`,
-        summary: "API 키 없이 만든 샘플 일정입니다. 설정에서 Gemini 키를 등록하면 실제 장소로 일정을 짜 줍니다.",
+        summary: "샘플 일정이에요. 로그인하면 AI가 실제 장소로 일정을 짜 줘요.",
         places: window.generateItinerary(input.destination, input.days, input.budget, input.styles[0]),
         source: "sample"
       });
@@ -2268,7 +2223,7 @@ function setupItineraryControls() {
     const instruction = refineInput.value.trim();
     if (!instruction || !state.activeTrip) return;
     if (!window.RoutyAI.hasApiKey()) {
-      showToast("AI 수정은 설정에서 Gemini API 키를 등록해야 사용할 수 있어요.", 3500);
+      showToast("AI 수정은 로그인하면 쓸 수 있어요.", 3500);
       return;
     }
     refineBtn.disabled = true;
@@ -2897,7 +2852,7 @@ function setupTripMenu() {
     else if (act === "print") openPdfPreview();
     else if (act === "flights") openTripFlights();
     else if (act === "top1") {
-      if (!window.RoutyAI.hasPlacesKey()) showToast("Google Places 키가 없어 쓸 수 없어요.", 4000);
+      if (!window.RoutyAI.hasPlacesKey()) showToast("로그인하면 쓸 수 있어요.", 4000);
       else autoPickTop(state.activeTrip, { force: true });
     }
     else if (act === "delete-day") deleteActiveDay();
@@ -3100,7 +3055,7 @@ function formatMinutes(m) {
 
 
 
-const APP_VERSION = "v74";
+const APP_VERSION = "v75";
 
 // --- 목적지별 표지 색·그림 (사진 대신 저작권 걱정 없는 색과 이모지) ---
 const DEST_THEMES = [
@@ -3257,7 +3212,7 @@ function openingStatus(info, place) {
 function placeInfoHtml(place) {
   // 끼니 자리가 아직 식당으로 안 바뀐 경우: 이유를 알려 준다
   if (!place.googlePlaceId && place.mealSlot && place.category === "restaurant") {
-    if (!window.RoutyAI.hasPlacesKey()) return `<div class="place-info loading">설정에 Google Places 키를 넣으면 주변 1위 식당으로 바뀌어요.</div>`;
+    if (!window.RoutyAI.hasPlacesKey()) return `<div class="place-info loading">로그인하면 주변 1위 식당으로 바뀌어요.</div>`;
     const u = window.RoutyAI.placesUsage();
     if (u.n >= window.RoutyAI.PLACES_DAILY_LIMIT) return `<div class="place-info loading">오늘 Google 조회 한도를 다 써서, 내일 앱을 열면 1위 식당으로 바꿔요. 'TOP 5'는 내일 쓸 수 있어요.</div>`;
     return `<div class="place-info loading">주변 1위 식당 찾는 중…</div>`;
@@ -3850,7 +3805,7 @@ async function fitTripToDrive() {
     renderItineraryAll();
     persistActiveTrip();
     setRefineMode("undo");
-    showToast(`${dep ? `${arr} 도착 예정에 맞춰 첫날을 밀었어요. ` : ""}장소를 줄이거나 바꾸는 것까지 하려면 설정에서 Gemini 키를 넣어 주세요.`, 5000);
+    showToast(`${dep ? `${arr} 도착 예정에 맞춰 첫날을 밀었어요. ` : ""}장소를 줄이거나 바꾸려면 AI 수정을 써 보세요.`, 5000);
     return;
   }
   const refineBtn = document.getElementById("btn-ai-refine");
@@ -3982,7 +3937,7 @@ async function applyWake(time, all) {
     renderItineraryAll();
     persistActiveTrip();
     setRefineMode("undo");
-    showToast(`${days.length > 1 ? "모든 날" : `Day ${days[0]}`} 첫 일정을 ${start}에 맞춰 옮겼어요. 장소를 늘리거나 줄이려면 설정에서 Gemini 키를 넣어 주세요.`, 5000);
+    showToast(`${days.length > 1 ? "모든 날" : `Day ${days[0]}`} 첫 일정을 ${start}에 맞춰 옮겼어요. 장소를 늘리거나 줄이려면 AI 수정을 써 보세요.`, 5000);
     return;
   }
   const refineBtn = document.getElementById("btn-ai-refine");
@@ -4408,7 +4363,7 @@ async function fitTripToGround(out, ret, opts = {}) {
     renderItineraryAll();
     persistActiveTrip();
     setRefineMode("undo");
-    showToast(opts.quick ? "일정과 거의 같은 시간이라 장소는 그대로 두고 시간만 맞췄어요." : "예매 시간에 맞춰 첫날·마지막 날 시간을 옮겼어요. 장소를 줄이거나 바꾸는 것까지 하려면 설정에서 Gemini 키를 넣어 주세요.", 5000);
+    showToast(opts.quick ? "일정과 거의 같은 시간이라 장소는 그대로 두고 시간만 맞췄어요." : "예매 시간에 맞춰 첫날·마지막 날 시간을 옮겼어요. 장소를 줄이거나 바꾸려면 AI 수정을 써 보세요.", 5000);
     return;
   }
   const refineBtn = document.getElementById("btn-ai-refine");
@@ -4554,7 +4509,7 @@ async function fitTripToFlights(out, ret, opts = {}) {
     renderItineraryAll();
     persistActiveTrip();
     setRefineMode("undo");
-    showToast(opts.quick ? "일정과 거의 같은 시간이라 장소는 그대로 두고 시간만 맞췄어요." : "항공편 시간에 맞춰 첫날·마지막 날 시간을 옮겼어요. 장소를 줄이거나 바꾸는 것까지 하려면 설정에서 Gemini 키를 넣어 주세요.", 5000);
+    showToast(opts.quick ? "일정과 거의 같은 시간이라 장소는 그대로 두고 시간만 맞췄어요." : "항공편 시간에 맞춰 첫날·마지막 날 시간을 옮겼어요. 장소를 줄이거나 바꾸려면 AI 수정을 써 보세요.", 5000);
     return;
   }
   const refineBtn = document.getElementById("btn-ai-refine");
@@ -4830,7 +4785,7 @@ async function suggestAlternatives(placeId, btn) {
   const place = trip.places.find(p => p.id === placeId);
   if (!place) return;
   if (!window.RoutyAI.hasApiKey()) {
-    showToast("식당 추천은 설정에서 Gemini API 키를 등록해야 쓸 수 있어요.");
+    showToast("식당 추천은 로그인하면 쓸 수 있어요.");
     return;
   }
   btn.disabled = true;
@@ -4958,7 +4913,7 @@ async function autoPickTopInner(trip, opts = {}) {
   }
   if (opts.force && !picked && !stopped) showToast("주변에서 조건(식성·가격대)에 맞는 곳을 찾지 못해 그대로 뒀어요.", 5000);
   if (picked) showToast(`식당 ${picked}곳을 Google ${sort === "count" ? "리뷰수" : "별점"} 1위로 골랐어요. 'TOP 5'에서 바꿀 수 있어요.`, 5000);
-  else if (stopped) { console.warn("Places:", stopped); showToast(/키/.test(stopped) ? "식당 추천을 쓰려면 설정에서 지도·식당 검색 키를 넣어 주세요." : "식당 추천을 지금은 불러오지 못했어요. 일정은 그대로 쓸 수 있어요.", 3500); }
+  else if (stopped) { console.warn("Places:", stopped); showToast(/사용량/.test(stopped) ? stopped : "식당 추천을 지금은 불러오지 못했어요. 일정은 그대로 쓸 수 있어요.", 3500); }
 }
 
 function renderAutoTopStatus(text) {
