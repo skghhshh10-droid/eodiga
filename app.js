@@ -514,6 +514,7 @@ function loadDraft() {
   try {
     const d = JSON.parse(localStorage.getItem("routy_draft") || "null");
     if (d && Array.isArray(d.places)) {
+      if (d.build && d.build.active) d.build.active = false;
       ensureTripShape(d);
       ensurePlacePrices(d);
       state.activeTrip = d;
@@ -680,6 +681,7 @@ function loadLocalStorage() {
     if (savedTrips) {
       state.savedTrips = JSON.parse(savedTrips);
       state.savedTrips.forEach(trip => {
+        if (trip && trip.build && trip.build.active) trip.build.active = false; // 직접 일정짜기 기능 정리
         ensureTripShape(trip);
         ensurePlacePrices(trip);
       });
@@ -3085,7 +3087,7 @@ function formatMinutes(m) {
 
 
 
-const APP_VERSION = "v78";
+const APP_VERSION = "v79";
 
 // --- 목적지별 표지 색·그림 (사진 대신 저작권 걱정 없는 색과 이모지) ---
 const DEST_THEMES = [
@@ -5281,7 +5283,6 @@ function renderItineraryAll() {
   updateSaveButton();
   if (window.renderCandidateTrigger) window.renderCandidateTrigger();
   if (window.RoutyCollab) window.RoutyCollab.onTripOpen();
-  if (window.renderBuildPanel) window.renderBuildPanel();
 }
 
 function showItineraryView() {

@@ -21,28 +21,10 @@
   const fmtDur = m => !m ? "" : m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""}` : `${m}분`;
   const fmtPrice = p => p === 0 ? "무료" : typeof p === "number" ? `₩${p.toLocaleString("ko-KR")}` : "";
 
-  // ---------- 플래너 모드 전환 ----------
-  function setPlanMode(mode) {
-    planMode = mode === "pick" ? "pick" : "auto";
-    document.querySelectorAll("#plan-mode [data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === planMode));
-    const label = $("btn-generate-label");
-    if (label) label.textContent = planMode === "pick" ? "직접 짜기 시작" : "AI 일정 생성하기";
-    document.querySelectorAll("[data-quick]").forEach(b => {
-      b.textContent = planMode === "pick" ? "나머지는 알아서, 바로 시작" : "나머지는 알아서, 바로 만들기";
-    });
-    const hint = $("plan-mode-hint");
-    if (hint) hint.textContent = planMode === "pick"
-      ? "첫날 도착(예매)이나 시작점부터, 근처 추천을 보며 한 곳씩 차례로 직접 채워요."
-      : "조건만 넣으면 AI가 동선·시간·식사까지 한 번에 짜 줘요.";
-  }
-  window.getPlanMode = () => planMode;
-
-  function setupPlanMode() {
-    const box = $("plan-mode");
-    if (!box) return;
-    box.querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => setPlanMode(b.dataset.mode)));
-    setPlanMode("auto");
-  }
+  // ---------- 플래너 모드 ----------
+  // '직접 일정짜기'는 없앰: 항상 AI가 다 짜고, 마음에 안 드는 곳은 일정에서 '바꾸기'(swap.js)로 고침
+  window.getPlanMode = () => "auto";
+  function setupPlanMode() {}
 
   // ---------- 후보 받기 ----------
   function destCoords(dest) {
