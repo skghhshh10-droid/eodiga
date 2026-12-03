@@ -106,11 +106,7 @@
         <div class="screen-content scrollable" id="planner-main">
           <form id="planner-form" onsubmit="event.preventDefault();">
             <div id="planner-greet"></div>
-            <div class="plan-mode" id="plan-mode" role="radiogroup" aria-label="일정 만드는 방법">
-              <button type="button" class="plan-mode-btn on" data-mode="auto" role="radio"><span>✨ AI가 다 짜기</span><small>한 번에 완성</small></button>
-              <button type="button" class="plan-mode-btn" data-mode="pick" role="radio"><span>✍️ 직접 일정짜기</span><small>한 곳씩 차례로</small></button>
-            </div>
-            <p class="plan-mode-hint" id="plan-mode-hint"></p>
+            <p class="plan-mode-hint" id="plan-mode-hint">조건만 넣으면 AI가 동선·시간·식사까지 한 번에 짜 줘요. 마음에 안 드는 곳은 일정에서 '바꾸기'로 하나씩 바꿀 수 있어요.</p>
             <div class="ai-key-notice" id="ai-key-notice">
               <strong>로그인이 필요해요</strong>
               <span>로그인하면 AI가 실제 장소로 일정을 짜 줘요. 지금은 샘플 일정만 만들 수 있어요.</span>
@@ -382,7 +378,6 @@
             <div class="next-up-card" id="next-up-card"></div>
 
             <div class="timeline-container" id="timeline-places-container"></div>
-            <div class="build-panel" id="build-panel" hidden></div>
 
             <div class="add-place-trigger cand-trigger" id="btn-add-from-candidates" hidden>
               <span>🧺 후보에서 추가</span><b>0</b>
@@ -833,7 +828,6 @@
   <script src="collab.js"></script>
   <script src="app.js"></script>
   <script src="picker.js"></script>
-  <script src="build.js"></script>
   <script src="swap.js"></script>
 </body>
 </html>
