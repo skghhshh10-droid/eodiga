@@ -841,19 +841,6 @@ function setupPlannerSeg() {
 }
 
 function setupSettings() {
-  const statusEl = document.getElementById("settings-status");
-  document.getElementById("btn-save-settings").addEventListener("click", () => {
-    window.RoutyAI.saveSettings({
-      model: document.getElementById("setting-model").value || window.RoutyAI.DEFAULT_MODEL,
-      placesSort: document.getElementById("setting-places-sort").value
-    });
-    topCache.clear();
-    statusEl.textContent = "저장했어요.";
-    statusEl.className = "settings-status ok";
-    updateAiNotice();
-    renderSettingsExtras();
-  });
-
   // 백업 / 복원
   document.getElementById("btn-export-data").addEventListener("click", () => {
     const payload = {
@@ -913,26 +900,12 @@ function setupSettings() {
   });
 }
 
-// 오늘 쓴 양(서버 기준)
-async function renderUsageRow() {
-  const el = document.getElementById("usage-row");
-  if (!el) return;
-  if (!(window.RoutySync && window.RoutySync.info().ready)) { el.textContent = ""; return; }
-  try {
-    const u = await window.RoutySync.rest("/rest/v1/rpc/my_api_usage", { method: "POST", body: {} });
-    el.innerHTML = `<span>오늘 AI <b>${u.gemini}</b>/${u.gemini_limit}회</span><span>장소 검색 <b>${u.places}</b>/${u.places_limit}회</span>`;
-  } catch (e) { el.textContent = ""; }
-}
-
 function renderSettingsTab() {
   renderSettingsExtras();
   const s = window.RoutyAI.getSettings();
-  document.getElementById("setting-model").value = s.model;
   const ver = document.getElementById("app-version");
   if (ver) ver.textContent = APP_VERSION;
-  document.getElementById("setting-places-sort").value = s.placesSort || "rating";
   try { document.getElementById("setting-origin").value = localStorage.getItem("routy_origin") || DEFAULT_ORIGIN; } catch (e) {}
-  renderUsageRow();
   const stats = document.getElementById("settings-stats");
   if (stats) {
     const placeCount = state.savedTrips.reduce((n, t) => n + (t.places || []).length, 0);
@@ -3087,7 +3060,7 @@ function formatMinutes(m) {
 
 
 
-const APP_VERSION = "v79";
+const APP_VERSION = "v80";
 
 // --- 목적지별 표지 색·그림 (사진 대신 저작권 걱정 없는 색과 이모지) ---
 const DEST_THEMES = [
